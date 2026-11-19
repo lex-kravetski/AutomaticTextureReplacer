@@ -37,9 +37,9 @@ namespace AutomaticTextureReplacer
             {
                 Directory.CreateDirectory(ownTextureDirectory);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Could not create the Replacement Solutions texture folder");
+                /* Mod.Log.Error(exception, "Could not create the Replacement Solutions texture folder"); */
             }
 
             m_CustomTextureScanTask = Task.Run(() =>
@@ -64,9 +64,9 @@ namespace AutomaticTextureReplacer
                     {
                         files = Directory.EnumerateFiles(rootDirectory, "*", SearchOption.AllDirectories).ToArray();
                     }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        Mod.Log.Warn(exception, "Could not enumerate custom texture files under " + rootDirectory);
+                        /* Mod.Log.Warn(exception, "Could not enumerate custom texture files under " + rootDirectory); */
                         continue;
                     }
 
@@ -190,7 +190,7 @@ namespace AutomaticTextureReplacer
                     if (!ImageConversion.LoadImage(texture, bytes, false) || texture.width < 128 || texture.height < 128 || texture.width > 8192 || texture.height > 8192)
                     {
                         UnityEngine.Object.Destroy(texture);
-                        Mod.Log.WarnFormat("Custom surface texture skipped (unsupported or invalid image): '{0}'", file.FullPath);
+                        /* Mod.Log.WarnFormat("Custom surface texture skipped (unsupported or invalid image): '{0}'", file.FullPath); */
                         continue;
                     }
 
@@ -225,9 +225,9 @@ namespace AutomaticTextureReplacer
                         TooltipThumbnail = preview.TooltipThumbnail,
                     };
                 }
-                catch (Exception exception)
+                catch (Exception)
                 {
-                    Mod.Log.Error(exception, "Custom surface texture registration failed for " + file.FullPath);
+                    /* Mod.Log.Error(exception, "Custom surface texture registration failed for " + file.FullPath); */
                 }
             }
         }
@@ -267,7 +267,7 @@ namespace AutomaticTextureReplacer
 
             if (template == null)
             {
-                Mod.Log.WarnFormat("Custom surface skipped because no RenderedArea template was available: '{0}'", file.FullPath);
+                /* Mod.Log.WarnFormat("Custom surface skipped because no RenderedArea template was available: '{0}'", file.FullPath); */
                 return false;
             }
 
@@ -286,7 +286,7 @@ namespace AutomaticTextureReplacer
             }
             else
             {
-                Mod.Log.WarnFormat("Custom surface could not be added to the Tiles / Surfaces menu because its category was not found: '{0}'", file.FullPath);
+                /* Mod.Log.WarnFormat("Custom surface could not be added to the Tiles / Surfaces menu because its category was not found: '{0}'", file.FullPath); */
             }
             if (!custom.TryGet<RenderedArea>(out RenderedArea renderedArea) || renderedArea == null)
             {
@@ -304,7 +304,7 @@ namespace AutomaticTextureReplacer
 
             if (!prefabSystem.AddPrefab(custom))
             {
-                Mod.Log.WarnFormat("Custom surface registration failed: PrefabSystem.AddPrefab returned false for '{0}'", file.FullPath);
+                /* Mod.Log.WarnFormat("Custom surface registration failed: PrefabSystem.AddPrefab returned false for '{0}'", file.FullPath); */
                 return false;
             }
 
@@ -461,9 +461,9 @@ namespace AutomaticTextureReplacer
                                 return assetPreview;
                             }
                         }
-                        catch (Exception exception)
+                        catch (Exception)
                         {
-                            Mod.Log.Warn(exception, "Could not load the prefab texture for a surface preview: " + prefab.name);
+                            /* Mod.Log.Warn(exception, "Could not load the prefab texture for a surface preview: " + prefab.name); */
                         }
                         finally
                         {
@@ -578,9 +578,9 @@ namespace AutomaticTextureReplacer
                 byte[] png = readback.EncodeToPNG();
                 return "data:image/png;base64," + Convert.ToBase64String(png);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not generate a top-down surface texture preview");
+                /* Mod.Log.Warn(exception, "Could not generate a top-down surface texture preview"); */
                 return null;
             }
             finally
@@ -671,13 +671,13 @@ namespace AutomaticTextureReplacer
 
                     if (ContainsSpecialIndustry(name) || ContainsSpecialIndustry(menuPath))
                     {
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry surface catalog candidate: asset='{0}', group='{1}', menuPath='{2}', isBuiltin={3}, isMod={4}",
                             name,
                             group,
                             menuPath,
                             prefab.isBuiltin,
-                            isMod);
+                            isMod); */
                     }
 
                     var catalogEntry = new Dictionary<string, string>
@@ -718,7 +718,7 @@ namespace AutomaticTextureReplacer
                 }
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Surface catalog snapshot captured: surfaces={0}, modSurfaces={1}, menuRegisteredSurfaces={2}, surfacesWithoutMenuSkipped={3}, queriedPrefabs={4}, treeSuppressionFlagsAdded={5}, anarchyEnabled={6}",
                 catalog.Count,
                 modSurfaceCount,
@@ -726,7 +726,7 @@ namespace AutomaticTextureReplacer
                 surfacesWithoutMenuSkipped,
                 m_SurfaceQuery.CalculateEntityCount(),
                 surfacesWithTreeSuppression,
-                !shouldSuppressTrees);
+                !shouldSuppressTrees); */
             m_SurfaceCatalogEntries = catalog;
             m_SurfaceCatalogBuildTask = Task.Run(() => catalog
                 .OrderBy(item => item["name"], StringComparer.CurrentCultureIgnoreCase)
@@ -795,7 +795,7 @@ namespace AutomaticTextureReplacer
 
                     if (template == null)
                     {
-                        Mod.Log.Warn("Transparent surface initialization skipped: no RenderedArea surface template found");
+                        /* Mod.Log.Warn("Transparent surface initialization skipped: no RenderedArea surface template found"); */
                         return;
                     }
 
@@ -803,7 +803,7 @@ namespace AutomaticTextureReplacer
                     transparent.Remove<UIObject>();
                     if (!transparent.TryGet<RenderedArea>(out RenderedArea transparentRendered) || transparentRendered == null)
                     {
-                        Mod.Log.Warn("Transparent surface initialization skipped: cloned template has no RenderedArea");
+                        /* Mod.Log.Warn("Transparent surface initialization skipped: cloned template has no RenderedArea"); */
                         return;
                     }
 
@@ -814,6 +814,8 @@ namespace AutomaticTextureReplacer
                     transparent.m_SelectionColor = Color.clear;
                     transparent.m_SelectionEdgeColor = Color.clear;
 
+                    // Use an available area material only to reuse its shader;
+                    // the transparent prefab does not copy or assign texture maps.
                     Material sourceMaterial = transparentRendered.m_Material;
                     if (sourceMaterial == null && EntityManager.HasComponent<RenderedAreaData>(templateEntity))
                     {
@@ -878,13 +880,6 @@ namespace AutomaticTextureReplacer
                         {
                             transparentMaterial.SetFloat("_Smoothness", 0f);
                         }
-                        foreach (string textureProperty in new[] { "_BaseMap", "_MainTex", "_MaskMap", "_NormalMap", "_BumpMap" })
-                        {
-                            if (transparentMaterial.HasProperty(textureProperty))
-                            {
-                                transparentMaterial.SetTexture(textureProperty, null);
-                            }
-                        }
                         transparentMaterial.SetFloat("_SurfaceType", 1f);
                         transparentMaterial.SetFloat("_AlphaCutoffEnable", 0f);
                         transparentMaterial.SetFloat("_BlendMode", 0f);
@@ -894,14 +889,9 @@ namespace AutomaticTextureReplacer
                         transparentMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                         transparentRendered.m_Material = transparentMaterial;
                     }
-                    else
-                    {
-                        Mod.Log.Warn("Transparent surface initialization: source area material was unavailable; using transparent base color only");
-                    }
-
                     if (!prefabSystem.AddPrefab(transparent))
                     {
-                        Mod.Log.Warn("Transparent surface initialization failed: PrefabSystem.AddPrefab returned false");
+                        /* Mod.Log.Warn("Transparent surface initialization failed: PrefabSystem.AddPrefab returned false"); */
                         return;
                     }
 
@@ -910,15 +900,15 @@ namespace AutomaticTextureReplacer
                     // the normal prefab-update path that initializes dependent
                     // RenderedAreaData/AreaBatch state for the new surface.
                     prefabSystem.UpdatePrefab(transparent);
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Transparent surface registered: entity={0}, prefabId='{1}'",
                         m_TransparentSurfaceEntity,
-                        transparent.GetPrefabID());
+                        transparent.GetPrefabID()); */
                 }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Transparent surface initialization failed");
+                /* Mod.Log.Error(exception, "Transparent surface initialization failed"); */
             }
         }
 
@@ -959,11 +949,11 @@ namespace AutomaticTextureReplacer
                         }
 
                         DynamicBuffer<UIGroupElement> menuEntries = entityManager.GetBuffer<UIGroupElement>(categoryEntry.entity, true);
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Reading special-industry menu category: menu='{0}', category='{1}', entries={2}",
                             menuName,
                             categoryName,
-                            menuEntries.Length);
+                            menuEntries.Length); */
                         int resolvedEntries = 0;
                         using NativeList<UIObjectInfo> sortedEntries = UIObjectInfo.GetSortedObjects(entityManager, menuEntries, Allocator.Temp);
                         sortedEntries.Sort();
@@ -972,24 +962,24 @@ namespace AutomaticTextureReplacer
                             if (!prefabSystem.TryGetPrefab<PrefabBase>(menuEntry.entity, out PrefabBase prefab) ||
                                 prefab == null)
                             {
-                                Mod.Log.WarnFormat(
+                                /* Mod.Log.WarnFormat(
                                     "Special-industry menu entry could not resolve to a prefab: category='{0}', entity={1}, hasPrefabData={2}",
                                     categoryName,
                                     menuEntry.entity,
-                                    entityManager.HasComponent<PrefabData>(menuEntry.entity));
+                                    entityManager.HasComponent<PrefabData>(menuEntry.entity)); */
                                 continue;
                             }
 
                             resolvedEntries++;
                             string displayName = GetIndustryMenuDisplayName(prefab);
                             bool excluded = IsExcludedIndustryEntry(prefab.name);
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Special-industry menu entry: category='{0}', asset='{1}', displayName='{2}', prefabType='{3}', excluded={4}",
                                 categoryName,
                                 prefab.name,
                                 displayName,
                                 prefab.GetType().Name,
-                                excluded);
+                                excluded); */
                             if (excluded)
                             {
                                 continue;
@@ -1018,18 +1008,18 @@ namespace AutomaticTextureReplacer
                                 ["isMod"] = (!prefab.isBuiltin).ToString(),
                             });
                         }
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry menu category processed: category='{0}', resolvedEntries={1}, catalogEntries={2}",
                             categoryName,
                             resolvedEntries,
-                            catalog.Count);
+                            catalog.Count); */
                     }
                 }
             }
 
             m_AreaCatalogIndustryCount = catalog.Count;
             m_AreaCatalogBuildTask = Task.Run(() => JSON.Dump(catalog));
-            Mod.Log.InfoFormat("Special industry menu catalog captured: entries={0}", m_AreaCatalogIndustryCount);
+            /* Mod.Log.InfoFormat("Special industry menu catalog captured: entries={0}", m_AreaCatalogIndustryCount); */
         }
 
         private static bool IsIndustryMenuEntry(string menuName, string categoryName)

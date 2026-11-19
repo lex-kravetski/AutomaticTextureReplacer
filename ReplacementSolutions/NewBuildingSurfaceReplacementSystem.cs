@@ -200,7 +200,7 @@ namespace AutomaticTextureReplacer
                         string mapFeature = isExtractorAreaPrefab
                             ? EntityManager.GetComponentData<ExtractorAreaData>(definition.m_Prefab).m_MapFeature.ToString()
                             : "<none>";
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry creation definition: definition={0}, original={1}, owner={2}, industryOwner={3}, prefab='{4}', hasSurfaceData={5}, hasExtractorAreaData={6}, mapFeature={7}",
                             definitionEntity,
                             definition.m_Original,
@@ -209,7 +209,7 @@ namespace AutomaticTextureReplacer
                             definition.m_Prefab != Entity.Null ? m_PrefabSystem.GetPrefabName(definition.m_Prefab) : "<null>",
                             isSurfacePrefab,
                             isExtractorAreaPrefab,
-                            mapFeature);
+                            mapFeature); */
                     }
 
                     if (Mod.Settings.AlsoNewIndustryAreas && isExtractorAreaPrefab)
@@ -241,11 +241,11 @@ namespace AutomaticTextureReplacer
                             ownerDefinition = m_LastSpecialIndustryOwnerDefinition;
                             industryPrefab = ownerDefinition.m_Prefab;
                             hasOwnerDefinition = true;
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Resolved ownerless extractor definition from the current special-industry placement: lot='{0}', ownerPrefab='{1}', position={2}",
                                 m_PrefabSystem.GetPrefabName(definition.m_Prefab),
                                 m_PrefabSystem.GetPrefabName(industryPrefab),
-                                ownerDefinition.m_Position);
+                                ownerDefinition.m_Position); */
                         }
 
                         if (industryPrefab == Entity.Null && m_LastSpecialIndustryPrefab != Entity.Null &&
@@ -272,11 +272,11 @@ namespace AutomaticTextureReplacer
                                     EntityManager.GetComponentData<ExtractorAreaData>(candidate).m_MapFeature == definitionArea.m_MapFeature)
                                 {
                                     industryPrefab = candidate;
-                                    Mod.Log.InfoFormat(
+                                    /* Mod.Log.InfoFormat(
                                         "Resolved ownerless extractor definition by map feature: lot='{0}', mapFeature={1}, industryPrefab='{2}'",
                                         m_PrefabSystem.GetPrefabName(definition.m_Prefab),
                                         definitionArea.m_MapFeature,
-                                        m_PrefabSystem.GetPrefabName(industryPrefab));
+                                        m_PrefabSystem.GetPrefabName(industryPrefab)); */
                                     break;
                                 }
                             }
@@ -288,11 +288,11 @@ namespace AutomaticTextureReplacer
                         {
                             ownerDefinition = m_LastSpecialIndustryOwnerDefinition;
                             hasOwnerDefinition = true;
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Reused current special-industry placement for ownerless extractor definition: lot='{0}', industryPrefab='{1}', position={2}",
                                 m_PrefabSystem.GetPrefabName(definition.m_Prefab),
                                 m_PrefabSystem.GetPrefabName(industryPrefab),
-                                ownerDefinition.m_Position);
+                                ownerDefinition.m_Position); */
                         }
 
                         if (industryPrefab != Entity.Null && m_TargetsByIndustryType.TryGetValue(industryPrefab, out List<Entity> areaTargets) &&
@@ -326,21 +326,21 @@ namespace AutomaticTextureReplacer
                                         constructionBuilding,
                                         ownerDefinition,
                                         true);
-                                    Mod.Log.InfoFormat(
+                                    /* Mod.Log.InfoFormat(
                                         "Queued automatic Areas-tab replacement for special-industry placement: lot='{0}', owner={1}, type='{2}', position={3}, target='{4}'",
                                         m_PrefabSystem.GetPrefabName(definition.m_Prefab),
                                         constructionBuilding,
                                         m_PrefabSystem.GetPrefabName(industryPrefab),
                                         ownerDefinition.m_Position,
-                                        m_PrefabSystem.GetPrefabName(areaTarget));
+                                        m_PrefabSystem.GetPrefabName(areaTarget)); */
                                 }
                             }
                             else
                             {
-                                Mod.Log.WarnFormat(
+                                /* Mod.Log.WarnFormat(
                                     "Skipped automatic Areas-tab replacement without an instance identity: lot='{0}', activeIndustry='{1}'",
                                     m_PrefabSystem.GetPrefabName(definition.m_Prefab),
-                                    m_PrefabSystem.GetPrefabName(industryPrefab));
+                                    m_PrefabSystem.GetPrefabName(industryPrefab)); */
                             }
                         }
                     }
@@ -381,7 +381,7 @@ namespace AutomaticTextureReplacer
                         m_RuleSourceByWrappedSurface.TryGetValue(definition.m_Prefab, out Entity ruleSourcePrefab)
                             ? ruleSourcePrefab
                             : definition.m_Prefab);
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Automatic construction replacement queued for post-creation swap: definition={0}, owner={1}, ownerDefinition={2}, source='{3}', candidates={4}",
                         definitionEntity,
                         definition.m_Owner,
@@ -389,7 +389,7 @@ namespace AutomaticTextureReplacer
                             ? surfaceOwnerDefinition.m_Prefab + " at " + surfaceOwnerDefinition.m_Position
                             : "<none>",
                         m_PrefabSystem.GetPrefabName(definition.m_Prefab),
-                        targets.Count);
+                        targets.Count); */
                 }
             }
 
@@ -425,9 +425,9 @@ namespace AutomaticTextureReplacer
                 rules = JSON.MakeInto<List<SurfaceReplacementSystem.SurfaceReplacementRule>>(JSON.Load(rulesJson)) ??
                         new List<SurfaceReplacementSystem.SurfaceReplacementRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Failed to read rules for new building surface replacement");
+                /* Mod.Log.Error(exception, "Failed to read rules for new building surface replacement"); */
                 return;
             }
 
@@ -532,9 +532,9 @@ namespace AutomaticTextureReplacer
                 areaRules = JSON.MakeInto<List<SurfaceReplacementSystem.AreaReplacementRule>>(JSON.Load(areaRulesJson)) ??
                             new List<SurfaceReplacementSystem.AreaReplacementRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Failed to read Areas-tab rules for automatic construction replacement");
+                /* Mod.Log.Error(exception, "Failed to read Areas-tab rules for automatic construction replacement"); */
                 areaRules = new List<SurfaceReplacementSystem.AreaReplacementRule>();
             }
 

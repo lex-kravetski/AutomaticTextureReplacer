@@ -36,11 +36,11 @@ namespace AutomaticTextureReplacer
             {
                 if (!IsReplacementAreaUsable(request.Area) || !EntityManager.HasComponent<Temp>(request.Area))
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Temporary surface replacement skipped because the preview entity is no longer usable: area={0}, source='{1}', target='{2}'",
                         request.Area,
                         request.SourceName,
-                        request.TargetName);
+                        request.TargetName); */
                     continue;
                 }
 
@@ -64,9 +64,9 @@ namespace AutomaticTextureReplacer
 
             if (releases.Count > 0)
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Running AreaBatchSystem once to release old temporary surface allocations: count={0}",
-                    releases.Count);
+                    releases.Count); */
                 try
                 {
                     // AreaBatchSystem's normal update query excludes Temp areas,
@@ -82,9 +82,9 @@ namespace AutomaticTextureReplacer
                     m_AreaBatchSystem.Update();
                     CompleteAreaBatchDataDependencies();
                 }
-                catch (Exception exception)
+                catch (Exception)
                 {
-                    Mod.Log.Error(exception, "Synchronous AreaBatchSystem cleanup failed for temporary surfaces");
+                    /* Mod.Log.Error(exception, "Synchronous AreaBatchSystem cleanup failed for temporary surfaces"); */
                     RestoreTemporarySurfaceMarkers(releases);
                     return;
                 }
@@ -96,11 +96,11 @@ namespace AutomaticTextureReplacer
             {
                 if (!EntityManager.Exists(request.Area))
                 {
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Temporary surface disappeared during synchronous batch cleanup: area={0}, source='{1}', target='{2}'",
                         request.Area,
                         request.SourceName,
-                        request.TargetName);
+                        request.TargetName); */
                     continue;
                 }
 
@@ -111,12 +111,12 @@ namespace AutomaticTextureReplacer
                 {
                     releaseFailed++;
                     RestoreTemporarySurfaceMarkers(new[] { request });
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "AreaBatchSystem did not release the temporary area's allocation; keeping original prefab: area={0}, allocated={1}",
                         request.Area,
                         EntityManager.HasComponent<Batch>(request.Area)
                             ? EntityManager.GetComponentData<Batch>(request.Area).m_AllocatedSize
-                            : -1);
+                            : -1); */
                     continue;
                 }
 
@@ -140,12 +140,12 @@ namespace AutomaticTextureReplacer
                 }
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Temporary surface batch release pass finished: requested={0}, released={1}, replaced={2}, releaseFailed={3}",
                 requests.Length,
                 releases.Count,
                 replaced,
-                releaseFailed);
+                releaseFailed); */
         }
 
         private void CompleteAreaBatchDataDependencies()
@@ -215,10 +215,10 @@ namespace AutomaticTextureReplacer
                     {
                         if (m_LoggedDeferredIndustryRoots.Add(root))
                         {
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Transparent industry root clone deferred until creation completes: root={0}, pendingDefinition={1}",
                                 root,
-                                pendingDefinition);
+                                pendingDefinition); */
                         }
                         continue;
                     }
@@ -289,7 +289,7 @@ namespace AutomaticTextureReplacer
                         commands,
                         m_PrefabSystem.GetPrefabName(source),
                         m_PrefabSystem.GetPrefabName(target));
-                    Mod.Log.InfoFormat("New building surface replacement scheduled after creation: area={0}, building={1}, source='{2}', target='{3}'", area, building, m_PrefabSystem.GetPrefabName(source), m_PrefabSystem.GetPrefabName(target));
+                    /* Mod.Log.InfoFormat("New building surface replacement scheduled after creation: area={0}, building={1}, source='{2}', target='{3}'", area, building, m_PrefabSystem.GetPrefabName(source), m_PrefabSystem.GetPrefabName(target)); */
                 }
             }
         }
@@ -351,10 +351,10 @@ namespace AutomaticTextureReplacer
 
                 if (staleAreas > 0)
                 {
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Temporary surface query contained entities that were already gone or no longer usable: count={0}, sample=[{1}]",
                         staleAreas,
-                        string.Join(", ", staleAreaSamples));
+                        string.Join(", ", staleAreaSamples)); */
                 }
             }
         }
@@ -379,39 +379,39 @@ namespace AutomaticTextureReplacer
                 TemporaryPreviewReplacementTrace trace = pair.Value;
                 if (!EntityManager.Exists(area))
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Temporary preview surface entity was destroyed after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', framesAlive={4}",
                         area,
                         trace.InitialOwner,
                         GetPrefabNameSafe(trace.OriginalPrefab),
                         GetPrefabNameSafe(trace.TargetPrefab),
-                        frame - trace.ReplacedAtFrame);
+                        frame - trace.ReplacedAtFrame); */
                     (completed ?? (completed = new List<Entity>())).Add(area);
                     continue;
                 }
 
                 if (EntityManager.HasComponent<Deleted>(area))
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Temporary preview surface entity entered Deleted state after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', framesAlive={4}",
                         area,
                         trace.InitialOwner,
                         GetPrefabNameSafe(trace.OriginalPrefab),
                         GetPrefabNameSafe(trace.TargetPrefab),
-                        frame - trace.ReplacedAtFrame);
+                        frame - trace.ReplacedAtFrame); */
                     (completed ?? (completed = new List<Entity>())).Add(area);
                     continue;
                 }
 
                 if (!EntityManager.HasComponent<Temp>(area))
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Temporary preview surface became non-temporary after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', framesAlive={4}",
                         area,
                         trace.InitialOwner,
                         GetPrefabNameSafe(trace.OriginalPrefab),
                         GetPrefabNameSafe(trace.TargetPrefab),
-                        frame - trace.ReplacedAtFrame);
+                        frame - trace.ReplacedAtFrame); */
                     (completed ?? (completed = new List<Entity>())).Add(area);
                     continue;
                 }
@@ -419,14 +419,14 @@ namespace AutomaticTextureReplacer
                 Temp temp = EntityManager.GetComponentData<Temp>(area);
                 if ((temp.m_Flags & (TempFlags.Delete | TempFlags.Hidden)) != 0 && !trace.CleanupFlagsLogged)
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Temporary preview surface received cleanup flags after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', tempFlags={4}, framesAlive={5}",
                         area,
                         trace.InitialOwner,
                         GetPrefabNameSafe(trace.OriginalPrefab),
                         GetPrefabNameSafe(trace.TargetPrefab),
                         temp.m_Flags,
-                        frame - trace.ReplacedAtFrame);
+                        frame - trace.ReplacedAtFrame); */
                     trace.CleanupFlagsLogged = true;
                 }
 
@@ -444,7 +444,7 @@ namespace AutomaticTextureReplacer
                     : Entity.Null;
                 bool hasBatch = EntityManager.HasComponent<Batch>(area);
                 int batchIndex = hasBatch ? EntityManager.GetComponentData<Batch>(area).m_BatchIndex : -1;
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Temporary preview surface is still alive 300 frames after replacement: area={0}, ownerAtReplacement={1}, currentOwner={2}, originalBatch={3}, currentBatch={4}, source='{5}', target='{6}', currentPrefab='{7}', tempFlags={8}",
                     area,
                     trace.InitialOwner,
@@ -454,7 +454,7 @@ namespace AutomaticTextureReplacer
                     GetPrefabNameSafe(trace.OriginalPrefab),
                     GetPrefabNameSafe(trace.TargetPrefab),
                     GetPrefabNameSafe(currentPrefab),
-                    temp.m_Flags);
+                    temp.m_Flags); */
                 trace.LongLivedWarningLogged = true;
             }
 

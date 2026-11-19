@@ -135,9 +135,9 @@ namespace AutomaticTextureReplacer
                                 m_PrefabSystem.GetPrefabName(source),
                                 m_PrefabSystem.GetPrefabName(request.TargetPrefab));
                             request.SurfaceAreaObserved = true;
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Automatic construction surface swapped by owner match: area={0}, owner={1}, source='{2}', target='{3}'",
-                                area, owner, m_PrefabSystem.GetPrefabName(source), m_PrefabSystem.GetPrefabName(request.TargetPrefab));
+                                area, owner, m_PrefabSystem.GetPrefabName(source), m_PrefabSystem.GetPrefabName(request.TargetPrefab)); */
                             break;
                         }
                     }
@@ -176,9 +176,9 @@ namespace AutomaticTextureReplacer
                                 m_PrefabSystem.GetPrefabName(source),
                                 m_PrefabSystem.GetPrefabName(request.TargetPrefab));
                             request.SurfaceAreaObserved = true;
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Automatic construction surface swapped after area creation: area={0}, source='{1}', target='{2}'",
-                                area, m_PrefabSystem.GetPrefabName(source), m_PrefabSystem.GetPrefabName(request.TargetPrefab));
+                                area, m_PrefabSystem.GetPrefabName(source), m_PrefabSystem.GetPrefabName(request.TargetPrefab)); */
                             break;
                         }
                     }
@@ -228,12 +228,12 @@ namespace AutomaticTextureReplacer
                         {
                             request.SpecialIndustryFieldObserved = true;
                             hasSpecialFieldUpdates = true;
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Automatic root-batch industry overlay scheduled from changed nodes: lot={0}, prefab='{1}', source='{2}', target='{3}'",
                                 industryRoot,
                                 lotName,
                                 sourceName,
-                                m_PrefabSystem.GetPrefabName(request.TargetPrefab));
+                                m_PrefabSystem.GetPrefabName(request.TargetPrefab)); */
                         }
                         break;
                     }
@@ -253,12 +253,12 @@ namespace AutomaticTextureReplacer
                         continue;
                     }
                     string industryLotName = m_PrefabSystem.GetPrefabName(industryPrefab);
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Pending construction refresh examining changed industry sub-areas: lot={0}, lotPrefab='{1}', childCount={2}, pendingMappings={3}",
                         industryArea,
                         industryLotName,
                         EntityManager.GetBuffer<Game.Areas.SubArea>(industryArea, true).Length,
-                        m_PendingConstructionBatchRefreshes.Count);
+                        m_PendingConstructionBatchRefreshes.Count); */
 
                     // Root-batch extractors (Ore, Oil and any other extractor
                     // configured this way) expose the area surface on the lot
@@ -299,12 +299,12 @@ namespace AutomaticTextureReplacer
                             {
                                 request.SpecialIndustryFieldObserved = true;
                                 hasSpecialFieldUpdates = true;
-                                Mod.Log.InfoFormat(
+                                /* Mod.Log.InfoFormat(
                                     "Automatic root-batch industry overlay scheduled from changed sub-area: lot={0}, prefab='{1}', source='{2}', target='{3}'",
                                     industryArea,
                                     industryLotName,
                                     sourceName,
-                                    m_PrefabSystem.GetPrefabName(request.TargetPrefab));
+                                    m_PrefabSystem.GetPrefabName(request.TargetPrefab)); */
                             }
                             break;
                         }
@@ -357,13 +357,13 @@ namespace AutomaticTextureReplacer
                                 m_PrefabSystem.GetPrefabName(request.SourcePrefab),
                                 m_PrefabSystem.GetPrefabName(request.TargetPrefab),
                                 originalFieldPrefab);
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Automatic special-industry lot replacement scheduled from changed sub-area: industry={0}, lot={1}, field={2}, source='{3}', targetSurface='{4}'",
                                 industryArea,
                                 industryLotName,
                                 fieldArea,
                                 m_PrefabSystem.GetPrefabName(request.SourcePrefab),
-                                m_PrefabSystem.GetPrefabName(request.TargetPrefab));
+                                m_PrefabSystem.GetPrefabName(request.TargetPrefab)); */
                             request.SpecialIndustryFieldObserved = true;
                             hasSpecialFieldUpdates = true;
                             fieldUpdatedForIndustryArea = true;
@@ -379,7 +379,7 @@ namespace AutomaticTextureReplacer
 
                 if (hasSpecialFieldUpdates)
                 {
-                    Mod.Log.Info("Automatic special-industry field update batch submitted");
+                    /* Mod.Log.Info("Automatic special-industry field update batch submitted"); */
                 }
 
             }
@@ -393,10 +393,10 @@ namespace AutomaticTextureReplacer
                 {
                     if (!request.SurfaceAreaObserved && !request.SpecialIndustryFieldObserved)
                     {
-                        Mod.Log.WarnFormat(
+                        /* Mod.Log.WarnFormat(
                             "Construction surface refresh expired before a created area was observed: source='{0}', target='{1}'",
                             m_PrefabSystem.GetPrefabName(request.SourcePrefab),
-                            m_PrefabSystem.GetPrefabName(request.TargetPrefab));
+                            m_PrefabSystem.GetPrefabName(request.TargetPrefab)); */
                     }
                     m_PendingConstructionBatchRefreshes.RemoveAt(i);
                 }
@@ -414,9 +414,9 @@ namespace AutomaticTextureReplacer
             {
                 rules = JSON.MakeInto<List<SurfaceReplacementRule>>(JSON.Load(Mod.Settings.RulesJson ?? "[]")) ?? new List<SurfaceReplacementRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Failed to revalidate pending automatic surface replacements");
+                /* Mod.Log.Error(exception, "Failed to revalidate pending automatic surface replacements"); */
                 return mappings;
             }
 
@@ -443,9 +443,9 @@ namespace AutomaticTextureReplacer
             {
                 areaRules = JSON.MakeInto<List<AreaReplacementRule>>(JSON.Load(Mod.Settings.AreaRulesJson ?? "[]")) ?? new List<AreaReplacementRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Failed to revalidate pending automatic industry-area replacements");
+                /* Mod.Log.Error(exception, "Failed to revalidate pending automatic industry-area replacements"); */
                 areaRules = new List<AreaReplacementRule>();
             }
 
@@ -554,7 +554,9 @@ namespace AutomaticTextureReplacer
                 }
 
                 if (replacements > 0)
-                    Mod.Log.InfoFormat("Automatic created special-industry fields submitted: count={0}", replacements);
+                {
+                    /* Mod.Log.InfoFormat("Automatic created special-industry fields submitted: count={0}", replacements); */
+                }
             }
         }
 
@@ -640,13 +642,13 @@ namespace AutomaticTextureReplacer
                             m_PrefabSystem.GetPrefabName(oldPrefab),
                             m_PrefabSystem.GetPrefabName(replacementSurface),
                             oldPrefab);
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry field replacement binding reapplied after area edit: lot={0}, mapFeature={1}, field={2}, oldPrefab='{3}', targetSurface='{4}'",
                             industryArea,
                             EntityManager.GetComponentData<ExtractorAreaData>(industryPrefab).m_MapFeature,
                             fieldArea,
                             m_PrefabSystem.GetPrefabName(oldPrefab),
-                            m_PrefabSystem.GetPrefabName(replacementSurface));
+                            m_PrefabSystem.GetPrefabName(replacementSurface)); */
                         updatedFields++;
                     }
 
@@ -669,18 +671,18 @@ namespace AutomaticTextureReplacer
                             {
                                 commandBuffer.AddComponent<Deleted>(oldFieldSurface);
                             }
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Stale special-industry field surface removed after contour edit: lot={0}, oldArea={1}, replacementPrefab='{2}'",
                                 industryArea,
                                 oldFieldSurface,
-                                m_PrefabSystem.GetPrefabName(replacementSurface));
+                                m_PrefabSystem.GetPrefabName(replacementSurface)); */
                         }
                     }
                 }
 
                 if (updatedFields > 0)
                 {
-                    Mod.Log.InfoFormat("Special-industry field edit bindings reapplied: fields={0}", updatedFields);
+                    /* Mod.Log.InfoFormat("Special-industry field edit bindings reapplied: fields={0}", updatedFields); */
                 }
             }
         }

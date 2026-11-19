@@ -29,7 +29,7 @@ namespace AutomaticTextureReplacer
             m_RoadPrefabQuery = GetEntityQuery(
                 ComponentType.ReadOnly<PrefabData>(),
                 ComponentType.ReadOnly<NetGeometryData>());
-            Mod.Log.Info("TEMP road texture inventory scanner initialized; waiting for Small Road prefab registration");
+            /* Mod.Log.Info("TEMP road texture inventory scanner initialized; waiting for Small Road prefab registration") */;
         }
 
         protected override void OnUpdate()
@@ -39,7 +39,7 @@ namespace AutomaticTextureReplacer
             if (!m_LoggedRoadPrefabQueryReady)
             {
                 m_LoggedRoadPrefabQueryReady = true;
-                Mod.Log.InfoFormat("TEMP road geometry prefab query is ready: prefabCount={0}", m_RoadPrefabQuery.CalculateEntityCount());
+                /* Mod.Log.InfoFormat("TEMP road geometry prefab query is ready: prefabCount={0}", m_RoadPrefabQuery.CalculateEntityCount()) */;
             }
 
             if (++m_MenuLookupFrameCounter >= 30)
@@ -95,7 +95,7 @@ namespace AutomaticTextureReplacer
                     lines.Add((i == entries.Count - 1 ? "   " : "│  ") +
                         (pieceIndex == pieces.Count - 1 ? "└─ " : "├─ ") + pieces[pieceIndex]);
             }
-            Mod.Log.Info("\n" + string.Join("\n", lines));
+            /* Mod.Log.Info("\n" + string.Join("\n", lines)) */;
             return entries.Count > 0;
         }
 
@@ -135,9 +135,9 @@ namespace AutomaticTextureReplacer
                             entry.Pieces.Add(piece.name);
                         }
                     }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        Mod.Log.Warn(exception, "TEMP road texture layer scan failed for piece " + piece.name);
+                        /* Mod.Log.Warn(exception, "TEMP road texture layer scan failed for piece " + piece.name) */;
                     }
                     finally
                     {
@@ -213,9 +213,9 @@ namespace AutomaticTextureReplacer
                         readback.Apply(false, false);
                         File.WriteAllBytes(file, ImageConversion.EncodeToPNG(readback));
                         exported++;
-                        Mod.Log.InfoFormat("Exported road texture: {0} ({1}x{2}) -> {3}", entry.Value.name, width, height, file);
+                        /* Mod.Log.InfoFormat("Exported road texture: {0} ({1}x{2}) -> {3}", entry.Value.name, width, height, file) */;
                     }
-                    catch (Exception exception) { Mod.Log.Error(exception, "Could not export road texture " + entry.Value.name + " [" + entry.Key + "]"); }
+                    catch (Exception) { /* Mod.Log.Error(exception, "Could not export road texture " + entry.Value.name + " [" + entry.Key + "]") */; }
                     finally
                     {
                         RenderTexture.active = previous;
@@ -225,9 +225,9 @@ namespace AutomaticTextureReplacer
                         if (texture != null) UnityEngine.Object.Destroy(texture);
                     }
                 }
-                Mod.Log.InfoFormat("Four-Lane Divided Road texture export complete: uniqueTextures={0}, exported={1}, directory='{2}'", textures.Count, exported, directory);
+                /* Mod.Log.InfoFormat("Four-Lane Divided Road texture export complete: uniqueTextures={0}, exported={1}, directory='{2}'", textures.Count, exported, directory) */;
             }
-            catch (Exception exception) { Mod.Log.Error(exception, "Could not create the Four-Lane Divided Road texture export directory: " + directory); }
+            catch (Exception) { /* Mod.Log.Error(exception, "Could not create the Four-Lane Divided Road texture export directory: " + directory) */; }
         }
 
         private static string Sanitize(string value)

@@ -29,7 +29,7 @@ namespace AutomaticTextureReplacer
             bool replaceSingleRule = !string.IsNullOrWhiteSpace(request.RuleId);
             if (replaceSingleRule && !int.TryParse(request.RuleId, out int selectedRuleId))
             {
-                Mod.Log.WarnFormat("Special-industry area replacement ignored: invalid rule id '{0}'", request.RuleId);
+                /* Mod.Log.WarnFormat("Special-industry area replacement ignored: invalid rule id '{0}'", request.RuleId); */
                 return;
             }
             int selectedId = replaceSingleRule ? int.Parse(request.RuleId) : 0;
@@ -39,9 +39,9 @@ namespace AutomaticTextureReplacer
             {
                 rules = JSON.MakeInto<List<AreaReplacementRule>>(JSON.Load(request.RulesJson)) ?? new List<AreaReplacementRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Failed to read special-industry area replacement rules");
+                /* Mod.Log.Error(exception, "Failed to read special-industry area replacement rules"); */
                 return;
             }
 
@@ -72,12 +72,12 @@ namespace AutomaticTextureReplacer
                     continue;
                 }
 
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Special-industry area rule selected: id={0}, enabled={1}, sourceIndustries=[{2}], targets=[{3}]",
                     rule.id,
                     rule.enabled,
                     string.Join(", ", rule.sourceAreaIds ?? new List<string>()),
-                    string.Join(", ", (rule.targetSurfaceIds ?? new List<string>()).Select(id => surfaceEntitiesById.TryGetValue(id, out Entity entity) ? m_PrefabSystem.GetPrefabName(entity) : id)));
+                    string.Join(", ", (rule.targetSurfaceIds ?? new List<string>()).Select(id => surfaceEntitiesById.TryGetValue(id, out Entity entity) ? m_PrefabSystem.GetPrefabName(entity) : id))); */
 
             }
 
@@ -118,7 +118,7 @@ namespace AutomaticTextureReplacer
                 .ToDictionary(pair => pair.Key, pair => pair.Targets, StringComparer.Ordinal);
             if (replacementTargets.Count == 0)
             {
-                Mod.Log.Warn("Special-industry area replacement stopped: no usable industry-to-surface mappings were built");
+                /* Mod.Log.Warn("Special-industry area replacement stopped: no usable industry-to-surface mappings were built"); */
                 return;
             }
 
@@ -195,14 +195,14 @@ namespace AutomaticTextureReplacer
                             continue;
                         }
 
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry extraction surface overlay queued: operation={0}, industry={1}, type='{2}', lot='{3}', mapFeature={4}, target='{5}'",
                             operationId,
                             industryRoot,
                             sourceLabel,
                             industryLotAsset.name,
                             EntityManager.GetComponentData<ExtractorAreaData>(industryLotPrefab).m_MapFeature,
-                            m_PrefabSystem.GetPrefabName(targetSurface));
+                            m_PrefabSystem.GetPrefabName(targetSurface)); */
                     }
                     else
                     {
@@ -251,16 +251,16 @@ namespace AutomaticTextureReplacer
                 }
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Special-industry area replacement finished: operation={0}, ruleCount={1}, sourceIndustries={2}, industriesScanned={3}, areasQueued={4}",
                 operationId,
                 rules.Count,
                 replacementTargets.Count,
                 industriesScanned,
-                areasQueued);
+                areasQueued); */
             if (hasUpdateCommandBuffer)
             {
-                Mod.Log.InfoFormat("Special-industry area update batch submitted: operation={0}, areas={1}", operationId, areasQueued);
+                /* Mod.Log.InfoFormat("Special-industry area update batch submitted: operation={0}, areas={1}", operationId, areasQueued); */
             }
         }
 
@@ -445,10 +445,10 @@ namespace AutomaticTextureReplacer
                 transparentSurface == null || !transparentSurface.TryGet<RenderedArea>(out RenderedArea transparentRendered) ||
                 transparentRendered == null || transparentRendered.m_Material == null)
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Transparent industry prefab clone skipped: operation={0}, source='{1}', reason=transparent material unavailable",
                     operationId,
-                    originalPrefab.name);
+                    originalPrefab.name); */
                 return false;
             }
 
@@ -470,7 +470,7 @@ namespace AutomaticTextureReplacer
             int cloneBatch = EntityManager.HasComponent<RenderedAreaData>(cloneEntity)
                 ? EntityManager.GetComponentData<RenderedAreaData>(cloneEntity).m_BatchIndex
                 : -1;
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Transparent industry prefab clone render data: source='{0}', clone='{1}', prefabEntity={2}, batch={3}, hasExtractorAreaData={4}, baseAlpha={5}, baseMap={6}, normalMap={7}, maskMap={8}",
                 originalPrefab.name,
                 clone.name,
@@ -480,17 +480,17 @@ namespace AutomaticTextureReplacer
                 cloneRendered.m_BaseColor.a,
                 cloneRendered.m_BaseColorMap != null,
                 cloneRendered.m_NormalMap != null,
-                cloneRendered.m_MaskMap != null);
+                cloneRendered.m_MaskMap != null); */
 
             QueueTransparentIndustryRootAssignment(industryRoot, originalIndustryPrefab,
                 cloneEntity, transparentSurfaceEntity, commandBuffer);
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Transparent industry prefab clone assigned: operation={0}, root={1}, source='{2}', clone='{3}'",
                 operationId,
                 industryRoot,
                 originalPrefab.name,
-                clone.name);
+                clone.name); */
             return true;
         }
 
@@ -708,10 +708,10 @@ namespace AutomaticTextureReplacer
                 !EntityManager.HasComponent<RenderedAreaData>(targetSurfacePrefab) ||
                 !EntityManager.HasComponent<SurfaceData>(targetSurfacePrefab))
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Special-industry surface overlay skipped: operation={0}, root={1}, reason=missing root Node buffer or target rendered surface",
                     operationId,
-                    industryRoot);
+                    industryRoot); */
                 return false;
             }
 
@@ -726,21 +726,21 @@ namespace AutomaticTextureReplacer
             if (!hasSubAreaBuffer)
             {
                 commandBuffer.AddBuffer<Game.Areas.SubArea>(industryRoot);
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Special-industry root SubArea buffer creation queued without prefab swap: operation={0}, root={1}, prefab='{2}'",
                     operationId,
                     industryRoot,
-                    m_PrefabSystem.GetPrefabName(industryPrefab));
+                    m_PrefabSystem.GetPrefabName(industryPrefab)); */
             }
 
             DynamicBuffer<Game.Areas.Node> rootNodes = EntityManager.GetBuffer<Game.Areas.Node>(industryRoot, true);
             if (rootNodes.Length < 3)
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Special-industry surface overlay skipped: operation={0}, root={1}, nodeCount={2}",
                     operationId,
                     industryRoot,
-                    rootNodes.Length);
+                    rootNodes.Length); */
                 return false;
             }
 
@@ -793,12 +793,12 @@ namespace AutomaticTextureReplacer
                 commandBuffer.AddComponent(industryRoot, updatedState);
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Special-industry surface overlay creation queued: operation={0}, root={1}, target='{2}', nodeCount={3}, rootPrefabUntouched=True",
                 operationId,
                 industryRoot,
                 m_PrefabSystem.GetPrefabName(targetSurfacePrefab),
-                rootNodes.Length);
+                rootNodes.Length); */
             return true;
         }
 
@@ -861,11 +861,11 @@ namespace AutomaticTextureReplacer
             {
                 commandBuffer.AddComponent<Updated>(overlay);
             }
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Special-industry surface overlay geometry synchronized: root={0}, overlay={1}, nodes={2}",
                 industryRoot,
                 overlay,
-                rootNodes.Length);
+                rootNodes.Length); */
         }
 
         private Entity FindIndustrySurfaceOverlay(Entity industryRoot, Entity targetSurfacePrefab)
@@ -931,10 +931,10 @@ namespace AutomaticTextureReplacer
                 !m_PrefabSystem.TryGetPrefab(targetSurfacePrefab, out PrefabBase targetPrefab) ||
                 !targetPrefab.TryGet<RenderedArea>(out _))
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Special-industry root conversion skipped: root='{0}', target='{1}', reason=missing extractor data or target RenderedArea",
                     industryPrefab != null ? industryPrefab.name : "<null>",
-                    targetSurfacePrefab != Entity.Null ? m_PrefabSystem.GetPrefabName(targetSurfacePrefab) : "<null>");
+                    targetSurfacePrefab != Entity.Null ? m_PrefabSystem.GetPrefabName(targetSurfacePrefab) : "<null>"); */
                 return false;
             }
 
@@ -989,13 +989,13 @@ namespace AutomaticTextureReplacer
             snapshot.CurrentTargetSurface = targetSurfacePrefab;
             m_PrefabSystem.UpdatePrefab(industryPrefab);
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Special-industry shared prefab updated: operation={0}, rootPrefab='{1}', originalRootBatch={2}, keptExtractorData=True, keptExistingSubAreas={3}, addedChildSurface='{4}', updatePrefabQueued=True",
                 operationId,
                 industryPrefab.name,
                 oldRootBatch,
                 existingSlaveAreas.Length,
-                targetPrefab.name);
+                targetPrefab.name); */
             return true;
         }
 
@@ -1011,7 +1011,7 @@ namespace AutomaticTextureReplacer
             m_SpecialIndustryPrefabSnapshots.Clear();
             if (restored > 0)
             {
-                Mod.Log.InfoFormat("Special-industry shared prefabs restored: count={0}", restored);
+                /* Mod.Log.InfoFormat("Special-industry shared prefabs restored: count={0}", restored); */
             }
         }
 

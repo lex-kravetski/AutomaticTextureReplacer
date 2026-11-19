@@ -40,10 +40,10 @@ namespace AutomaticTextureReplacer
             }
             using (NativeArray<ComponentType> components = EntityManager.GetComponentTypes(area, Allocator.Temp))
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Surface geometry comparison: path={0}, area={1}, building={2}, asset='{3}', prefab='{4}', components=[{5}], nodes=[{6}], expansionOffsets=[{7}]",
                     path, area, building, GetAssetName(building), m_PrefabSystem.GetPrefabName(prefab),
-                    string.Join(", ", components.ToArray().Select(component => component.ToString())), nodes, offsets);
+                    string.Join(", ", components.ToArray().Select(component => component.ToString())), nodes, offsets); */
             }
         }
 
@@ -98,7 +98,7 @@ namespace AutomaticTextureReplacer
                 SourceName = sourceName,
                 TargetName = targetName,
             });
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Area batch diagnostic queued: area={0}, source='{1}', sourcePrefabBatch={2}, sourceExpand={3}, target='{4}', targetPrefabBatch={5}, targetExpand={6}, previousAreaBatch={7}, expandCount={8}",
                 areaEntity,
                 sourceName,
@@ -108,7 +108,7 @@ namespace AutomaticTextureReplacer
                 expectedBatchIndex,
                 targetExpandAmount,
                 previousBatchIndex,
-                expandCount);
+                expandCount); */
         }
 
         private void LogPendingBatchDiagnostics()
@@ -120,20 +120,20 @@ namespace AutomaticTextureReplacer
                 diagnostic.FramesChecked++;
                 if (!EntityManager.Exists(diagnostic.Area) || EntityManager.HasComponent<Deleted>(diagnostic.Area))
                 {
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Area batch diagnostic stopped: area no longer exists or is deleted; area={0}, target='{1}'",
                         diagnostic.Area,
-                        diagnostic.TargetName);
+                        diagnostic.TargetName); */
                     m_PendingBatchDiagnostics.RemoveAt(i);
                     continue;
                 }
 
                 if (EntityManager.HasComponent<Temp>(diagnostic.Area))
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Area batch diagnostic stopped for transient area: area={0}, target='{1}'",
                         diagnostic.Area,
-                        diagnostic.TargetName);
+                        diagnostic.TargetName); */
                     m_PendingBatchDiagnostics.RemoveAt(i);
                     continue;
                 }
@@ -195,7 +195,7 @@ namespace AutomaticTextureReplacer
                         currentAsset != null && currentAsset.TryGet<RenderedArea>(out RenderedArea rendered) &&
                         rendered != null)
                     {
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Transparent industry render path: area={0}, prefabEntity={1}, batch={2}, material='{3}', shader='{4}', alpha={5}, maps={6}/{7}/{8}, texturesReady={9}",
                             diagnostic.Area,
                             currentPrefab,
@@ -207,11 +207,11 @@ namespace AutomaticTextureReplacer
                             rendered.m_BaseColorMap != null,
                             rendered.m_NormalMap != null,
                             rendered.m_MaskMap != null,
-                            texturesReady);
+                            texturesReady); */
                     }
                 }
                 bool batchMatches = hasBatch && batch.m_BatchIndex == diagnostic.ExpectedBatchIndex;
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Area batch diagnostic: area={0}, check={1}, currentPrefab='{2}', currentPrefabBatch={3}, expectedPrefab='{4}', expectedBatch={5}, actualBatch={6}, allocated={7}, visible={8}, hasUpdated={9}, prefabMatches={10}, batchMatches={11}",
                     diagnostic.Area,
                     diagnostic.FramesChecked,
@@ -224,7 +224,7 @@ namespace AutomaticTextureReplacer
                     hasBatch ? batch.m_VisibleCount : 0,
                     hasUpdated,
                     prefabMatches,
-                    batchMatches);
+                    batchMatches); */
 
                 if (prefabMatches && !batchMatches && diagnostic.ExpectedBatchIndex >= 0)
                 {
@@ -239,11 +239,11 @@ namespace AutomaticTextureReplacer
                         diagnostic.RebuildAttempted = true;
                         diagnostic.FramesChecked = 0;
                         rebuildAreaBatchCaches = true;
-                        Mod.Log.WarnFormat(
+                        /* Mod.Log.WarnFormat(
                             "Area batch index is stale after surface replacement; scheduling AreaBatchSystem rebuild: area={0}, expectedBatch={1}, actualBatch={2}",
                             diagnostic.Area,
                             diagnostic.ExpectedBatchIndex,
-                            hasBatch ? batch.m_BatchIndex : -1);
+                            hasBatch ? batch.m_BatchIndex : -1); */
                         continue;
                     }
 
@@ -252,11 +252,11 @@ namespace AutomaticTextureReplacer
                         continue;
                     }
 
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Area batch index did not converge to its registered prefab batch: area={0}, expectedBatch={1}, actualBatch={2}; leaving AreaBatchSystem state intact",
                         diagnostic.Area,
                         diagnostic.ExpectedBatchIndex,
-                        hasBatch ? batch.m_BatchIndex : -1);
+                        hasBatch ? batch.m_BatchIndex : -1); */
                     m_PendingBatchDiagnostics.RemoveAt(i);
                     continue;
                 }
@@ -274,13 +274,13 @@ namespace AutomaticTextureReplacer
                             diagnostic.RebuildAttempted = true;
                             diagnostic.FramesChecked = 0;
                             rebuildAreaBatchCaches = true;
-                            Mod.Log.WarnFormat(
+                            /* Mod.Log.WarnFormat(
                                 "Area batch membership is stale after surface replacement; scheduling AreaBatchSystem rebuild: area={0}, sourceBatch={1}, targetBatch={2}, sourceContainsArea={3}, targetContainsArea={4}",
                                 diagnostic.Area,
                                 diagnostic.SourceBatchIndex,
                                 diagnostic.ExpectedBatchIndex,
                                 sourceContainsArea,
-                                targetContainsArea);
+                                targetContainsArea); */
                             continue;
                         }
 
@@ -289,34 +289,34 @@ namespace AutomaticTextureReplacer
                             continue;
                         }
 
-                        Mod.Log.WarnFormat(
+                        /* Mod.Log.WarnFormat(
                             "Area batch membership did not settle: area={0}, sourceBatch={1}, targetBatch={2}, sourceContainsArea={3}, targetContainsArea={4}; leaving AreaBatchSystem state intact",
                             diagnostic.Area,
                             diagnostic.SourceBatchIndex,
                             diagnostic.ExpectedBatchIndex,
                             sourceContainsArea,
-                            targetContainsArea);
+                            targetContainsArea); */
                         m_PendingBatchDiagnostics.RemoveAt(i);
                         continue;
                     }
 
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Area batch membership successfully transferred: area={0}, sourceBatch={1}, target='{2}', batch={3}",
                         diagnostic.Area,
                         diagnostic.SourceBatchIndex,
                         diagnostic.TargetName,
-                        diagnostic.ExpectedBatchIndex);
+                        diagnostic.ExpectedBatchIndex); */
                     m_PendingBatchDiagnostics.RemoveAt(i);
                 }
                 else if (diagnostic.FramesChecked >= 8)
                 {
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Area batch diagnostic timed out: area={0}, source='{1}', target='{2}', expectedBatch={3}, previousBatch={4}",
                         diagnostic.Area,
                         diagnostic.SourceName,
                         diagnostic.TargetName,
                         diagnostic.ExpectedBatchIndex,
-                        diagnostic.PreviousBatchIndex);
+                        diagnostic.PreviousBatchIndex); */
                     m_PendingBatchDiagnostics.RemoveAt(i);
                 }
             }
@@ -336,7 +336,7 @@ namespace AutomaticTextureReplacer
                 string targetMaterial = GetAreaBatchMaterialName(diagnostic.ExpectedBatchIndex);
                 bool sourceContainsArea = TryBatchContainsArea(diagnostic.SourceBatchIndex, diagnostic.Area, out int sourceAreaCount);
                 bool targetContainsArea = TryBatchContainsArea(diagnostic.ExpectedBatchIndex, diagnostic.Area, out int targetAreaCount);
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Area batch membership: area={0}, sourceBatch={1}, sourceMaterial='{2}', sourceAreaCount={3}, sourceContainsArea={4}, targetBatch={5}, targetMaterial='{6}', targetAreaCount={7}, targetContainsArea={8}",
                     diagnostic.Area,
                     diagnostic.SourceBatchIndex,
@@ -346,15 +346,15 @@ namespace AutomaticTextureReplacer
                     diagnostic.ExpectedBatchIndex,
                     targetMaterial,
                     targetAreaCount,
-                    targetContainsArea);
+                    targetContainsArea); */
                 return sourceContainsArea;
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Area batch membership diagnostic failed: area={0}, error={1}",
                     diagnostic.Area,
-                    exception);
+                    exception); */
                 return false;
             }
         }
@@ -381,9 +381,9 @@ namespace AutomaticTextureReplacer
                 areas.Dispose();
             }
 
-            Mod.Log.WarnFormat(
+            /* Mod.Log.WarnFormat(
                 "AreaBatchSystem cache rebuild requested: resetBatchComponents={0}; visible area batches will be regenerated by the game",
-                areaCount);
+                areaCount); */
         }
 
         private string GetAreaBatchMaterialName(int batchIndex)
@@ -526,7 +526,7 @@ namespace AutomaticTextureReplacer
                         ? EntityManager.GetComponentData<RenderedAreaData>(prefab).m_BatchIndex
                         : -1;
 
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Special-industry lot: operation={0}, entity={1}, owner={2}, prefab='{3}', mapFeature={4}, hasSurfaceData={5}, renderBatch={6}, nodeCount={7}, subAreaCount={8}",
                         operationId,
                         area,
@@ -536,7 +536,7 @@ namespace AutomaticTextureReplacer
                         EntityManager.HasComponent<SurfaceData>(prefab),
                         renderBatch,
                         nodeCount,
-                        subAreaCount);
+                        subAreaCount); */
 
                     if (!EntityManager.HasBuffer<Game.Areas.SubArea>(area))
                     {
@@ -562,7 +562,7 @@ namespace AutomaticTextureReplacer
                         int runtimeBatch = EntityManager.HasComponent<Batch>(subArea)
                             ? EntityManager.GetComponentData<Batch>(subArea).m_BatchIndex
                             : -1;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry sub-area: operation={0}, lot={1}, index={2}, entity={3}, prefab='{4}', areaType={5}, hasSurface={6}, hasSurfaceData={7}, renderBatch={8}, runtimeBatch={9}",
                             operationId,
                             area,
@@ -573,7 +573,7 @@ namespace AutomaticTextureReplacer
                             EntityManager.HasComponent<Game.Areas.Surface>(subArea),
                             subAreaPrefab != Entity.Null && EntityManager.HasComponent<SurfaceData>(subAreaPrefab),
                             subAreaRenderBatch,
-                            runtimeBatch);
+                            runtimeBatch); */
 
                         LogSpecialIndustryPrefabChildren(operationId, area, subAreaPrefab, 1, new HashSet<Entity>());
                         LogSpecialIndustryRuntimeChildren(operationId, area, subArea, 1, new HashSet<Entity>());
@@ -601,7 +601,7 @@ namespace AutomaticTextureReplacer
                 int renderBatch = EntityManager.HasComponent<RenderedAreaData>(childPrefab)
                     ? EntityManager.GetComponentData<RenderedAreaData>(childPrefab).m_BatchIndex
                     : -1;
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Special-industry prefab child: operation={0}, lot={1}, depth={2}, parentPrefab='{3}', index={4}, prefab='{5}', hasSurfaceData={6}, hasExtractorAreaData={7}, hasAreaGeometryData={8}, renderBatch={9}, nestedSubAreas={10}",
                     operationId,
                     lot,
@@ -613,7 +613,7 @@ namespace AutomaticTextureReplacer
                     EntityManager.HasComponent<ExtractorAreaData>(childPrefab),
                     EntityManager.HasComponent<AreaGeometryData>(childPrefab),
                     renderBatch,
-                    EntityManager.HasBuffer<PrefabSubArea>(childPrefab) ? EntityManager.GetBuffer<PrefabSubArea>(childPrefab, true).Length : 0);
+                    EntityManager.HasBuffer<PrefabSubArea>(childPrefab) ? EntityManager.GetBuffer<PrefabSubArea>(childPrefab, true).Length : 0); */
                 LogSpecialIndustryPrefabChildren(operationId, lot, childPrefab, depth + 1, visited);
             }
         }
@@ -640,7 +640,7 @@ namespace AutomaticTextureReplacer
                 int runtimeBatch = EntityManager.HasComponent<Batch>(childArea)
                     ? EntityManager.GetComponentData<Batch>(childArea).m_BatchIndex
                     : -1;
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Special-industry runtime child: operation={0}, lot={1}, depth={2}, parentArea={3}, index={4}, area={5}, prefab='{6}', hasSurface={7}, nestedSubAreas={8}, runtimeBatch={9}",
                     operationId,
                     lot,
@@ -651,7 +651,7 @@ namespace AutomaticTextureReplacer
                     childPrefab != Entity.Null ? m_PrefabSystem.GetPrefabName(childPrefab) : "<no PrefabRef>",
                     EntityManager.HasComponent<Game.Areas.Surface>(childArea),
                     EntityManager.HasBuffer<Game.Areas.SubArea>(childArea) ? EntityManager.GetBuffer<Game.Areas.SubArea>(childArea, true).Length : 0,
-                    runtimeBatch);
+                    runtimeBatch); */
                 LogSpecialIndustryRuntimeChildren(operationId, lot, childArea, depth + 1, visited);
             }
         }

@@ -45,9 +45,9 @@ namespace AutomaticTextureReplacer
                     }
                 }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not load saved surface scale values");
+                /* Mod.Log.Warn(exception, "Could not load saved surface scale values"); */
             }
         }
 
@@ -79,9 +79,9 @@ namespace AutomaticTextureReplacer
                     }
                 }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not load saved surface edge fade values");
+                /* Mod.Log.Warn(exception, "Could not load saved surface edge fade values"); */
             }
         }
 
@@ -100,9 +100,9 @@ namespace AutomaticTextureReplacer
                 foreach (KeyValuePair<string, float> value in values)
                     if (!string.IsNullOrWhiteSpace(value.Key)) m_SurfaceEdgeFadeEndValues[value.Key] = Mathf.Clamp(value.Value, 0f, 100f);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not load saved surface edge fade end values");
+                /* Mod.Log.Warn(exception, "Could not load saved surface edge fade end values"); */
             }
         }
 
@@ -126,9 +126,9 @@ namespace AutomaticTextureReplacer
                     }
                 }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not load saved surface edge noise values");
+                /* Mod.Log.Warn(exception, "Could not load saved surface edge noise values"); */
             }
         }
 
@@ -150,9 +150,9 @@ namespace AutomaticTextureReplacer
                         m_SurfaceEdgeNoiseScaleValues[value.Key] = Mathf.Clamp(value.Value, 0.01f, 10f);
                 }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not load saved surface edge noise scale values");
+                /* Mod.Log.Warn(exception, "Could not load saved surface edge noise scale values"); */
             }
         }
 
@@ -180,9 +180,9 @@ namespace AutomaticTextureReplacer
                     }
                 }
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not load saved surface base colors");
+                /* Mod.Log.Warn(exception, "Could not load saved surface base colors"); */
             }
         }
 
@@ -339,7 +339,7 @@ namespace AutomaticTextureReplacer
             }
 
             hundredths = Mathf.Clamp(hundredths, 100, 5000);
-            Mod.Log.InfoFormat("Surface slider input: kind='Scale', raw='{0}', parsedHundredths={1}", value, hundredths);
+            /* Mod.Log.InfoFormat("Surface slider input: kind='Scale', raw='{0}', parsedHundredths={1}", value, hundredths); */
             m_ActiveSurfaceScaleCurrent = ClampSurfaceScale(hundredths / 100f);
             SetSurfaceScaleValue(m_ActiveSurfaceScaleId, m_ActiveSurfaceScaleCurrent);
             ApplySurfaceScaleToPrefab(m_ActiveSurfaceScaleId, m_ActiveSurfaceScaleCurrent, updatePrefab: true);
@@ -354,7 +354,7 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
-            Mod.Log.InfoFormat("Surface slider input: kind='Edge fade', raw='{0}', parsed={1}, maximum={2}", value, percent, 20f);
+            /* Mod.Log.InfoFormat("Surface slider input: kind='Edge fade', raw='{0}', parsed={1}, maximum={2}", value, percent, 20f); */
             m_ActiveSurfaceEdgeFadeCurrent = Mathf.Clamp(percent, 0f, 10f);
             SetSurfaceEdgeFadeValue(m_ActiveSurfaceScaleId, m_ActiveSurfaceEdgeFadeCurrent);
             ApplySurfaceScaleToPrefab(m_ActiveSurfaceScaleId, m_ActiveSurfaceScaleCurrent, updatePrefab: true);
@@ -375,7 +375,7 @@ namespace AutomaticTextureReplacer
         private void SetSurfaceEdgeNoisePreview(string value)
         {
             if (string.IsNullOrEmpty(m_ActiveSurfaceScaleId) || !float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float percent)) return;
-            Mod.Log.InfoFormat("Surface slider input: kind='Edge noise', raw='{0}', parsed={1}, maximum={2}", value, percent, 50f);
+            /* Mod.Log.InfoFormat("Surface slider input: kind='Edge noise', raw='{0}', parsed={1}, maximum={2}", value, percent, 50f); */
             m_ActiveSurfaceEdgeNoiseCurrent = Mathf.Clamp(percent, 0f, 10f);
             SetSurfaceEdgeNoiseValue(m_ActiveSurfaceScaleId, m_ActiveSurfaceEdgeNoiseCurrent);
             ApplySurfaceScaleToPrefab(m_ActiveSurfaceScaleId, m_ActiveSurfaceScaleCurrent, updatePrefab: true);
@@ -801,10 +801,10 @@ namespace AutomaticTextureReplacer
                     {
                         if (m_SurfaceScaleMaterialUnavailableLogged.Add(surfaceId))
                         {
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Surface texture scale is waiting for its AreaBatch material: surface='{0}', prefabBatch={1}",
                                 prefab.name,
-                                prefabBatchIndex);
+                                prefabBatchIndex); */
                         }
                         continue;
                     }
@@ -853,13 +853,13 @@ namespace AutomaticTextureReplacer
                         renderedArea.m_Material = prefabMaterial;
                         renderedArea.m_Version = RenderedArea.Version.OverrideMaterial;
                         m_SurfaceScaleMaterialCloneIds.Add(surfaceId);
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Surface texture scale material prepared: surface='{0}', sourceMaterial='{1}', baseline={2}, shader='{3}', version={4}",
                             prefab.name,
                             sourceMaterial.name,
                             baseScale,
                             sourceMaterial.shader != null ? sourceMaterial.shader.name : "<no shader>",
-                            renderedArea.m_Version);
+                            renderedArea.m_Version); */
                     }
 
                     // The editor exposes an intuitive texture-size factor. The game
@@ -897,7 +897,7 @@ namespace AutomaticTextureReplacer
                     edgeNoise.x = edgeNoisePercent;
                     if (m_SurfaceEdgeNoiseScaleValues.TryGetValue(surfaceId, out float savedEdgeNoiseScale))
                         edgeNoise.y = Mathf.Max(0.01f, savedEdgeNoiseScale);
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Surface appearance output: surface='{0}', scale={1}, uvScale={2}, edgeFadeInput={3}, edgeFadeEndInput={4}, edgeFadeRange=({5},{6}), edgeNoiseInput={7}, edgeNoise=({8},{9})",
                         prefab.name,
                         userScale,
@@ -908,7 +908,7 @@ namespace AutomaticTextureReplacer
                         edgeFadeRange.y,
                         edgeNoisePercent,
                         edgeNoise.x,
-                        edgeNoise.y);
+                        edgeNoise.y); */
                     renderedArea.m_EdgeNoise = edgeNoise;
                     if (s_EdgeNoiseProperty != 0 && renderedArea.m_Material.HasProperty(s_EdgeNoiseProperty))
                     {
@@ -956,7 +956,7 @@ namespace AutomaticTextureReplacer
                     // the new edge fade reaches the visible batches immediately.
                     m_AreaBatchSystem.EnabledShadersUpdated();
 
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Surface appearance applied: surface='{0}', scale={1}, uvScale={2}, edgeFadePercent={3}, edgeFadeRange=({4},{5}), edgeNoisePercent={6}, edgeNoise=({7},{8}), prefabBatch={9}, updatedPrefab={10}",
                         prefab.name,
                         userScale,
@@ -968,7 +968,7 @@ namespace AutomaticTextureReplacer
                         edgeNoise.x,
                         edgeNoise.y,
                         prefabBatchIndex,
-                        updatePrefab);
+                        updatePrefab); */
                     applied = true;
                 }
             }

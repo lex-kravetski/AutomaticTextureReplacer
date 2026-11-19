@@ -440,7 +440,7 @@ namespace AutomaticTextureReplacer
                 }
                 else
                 {
-                    Mod.Log.Error(m_CustomTextureScanTask.Exception, "Custom surface texture scan failed");
+                    /* Mod.Log.Error(m_CustomTextureScanTask.Exception, "Custom surface texture scan failed"); */
                     m_CustomTextureFiles = new List<CustomTextureFile>();
                 }
                 m_CustomTextureScanTask = null;
@@ -455,7 +455,7 @@ namespace AutomaticTextureReplacer
                 else
                 {
                     m_CustomTextureAssetDatabaseFailed = true;
-                    Mod.Log.Error(m_CustomTextureAssetDatabaseRegistrationTask.Exception, "Custom texture asset database registration failed");
+                    /* Mod.Log.Error(m_CustomTextureAssetDatabaseRegistrationTask.Exception, "Custom texture asset database registration failed"); */
                 }
                 m_CustomTextureAssetDatabaseRegistrationTask = null;
             }
@@ -490,7 +490,7 @@ namespace AutomaticTextureReplacer
                 }
                 else if (m_SurfaceCatalogBuildTask.IsFaulted)
                 {
-                    Mod.Log.Error(m_SurfaceCatalogBuildTask.Exception, "Surface catalog background processing failed");
+                    /* Mod.Log.Error(m_SurfaceCatalogBuildTask.Exception, "Surface catalog background processing failed"); */
                 }
 
                 m_SurfaceCatalogBuildTask = null;
@@ -501,11 +501,11 @@ namespace AutomaticTextureReplacer
                 if (m_AreaCatalogBuildTask.Status == TaskStatus.RanToCompletion)
                 {
                     m_AreaCatalog.Update(m_AreaCatalogBuildTask.Result);
-                    Mod.Log.InfoFormat("Special industry menu catalog cached: entries={0}", m_AreaCatalogIndustryCount);
+                    /* Mod.Log.InfoFormat("Special industry menu catalog cached: entries={0}", m_AreaCatalogIndustryCount); */
                 }
                 else if (m_AreaCatalogBuildTask.IsFaulted)
                 {
-                    Mod.Log.Error(m_AreaCatalogBuildTask.Exception, "Special industry menu catalog background processing failed");
+                    /* Mod.Log.Error(m_AreaCatalogBuildTask.Exception, "Special industry menu catalog background processing failed"); */
                 }
 
                 m_AreaCatalogBuildTask = null;
@@ -753,7 +753,7 @@ namespace AutomaticTextureReplacer
         {
             if (!int.TryParse(requestedRuleId, out int ruleId))
             {
-                Mod.Log.WarnFormat("Road replacement request has an invalid rule id: '{0}'", requestedRuleId);
+                /* Mod.Log.WarnFormat("Road replacement request has an invalid rule id: '{0}'", requestedRuleId) */;
                 return;
             }
 
@@ -761,12 +761,12 @@ namespace AutomaticTextureReplacer
                 (generation.Task == null || !generation.Task.IsCompleted))
             {
                 m_PendingRoadReplacementRules.Add(ruleId);
-                Mod.Log.InfoFormat("Road replacement queued until texture preparation completes: ruleId='{0}'", ruleId);
+                /* Mod.Log.InfoFormat("Road replacement queued until texture preparation completes: ruleId='{0}'", ruleId) */;
                 return;
             }
             if (generation != null && generation.Task != null && generation.Task.Status != TaskStatus.RanToCompletion)
             {
-                Mod.Log.WarnFormat("Road replacement was not started because texture preparation failed or was cancelled: ruleId='{0}'", ruleId);
+                /* Mod.Log.WarnFormat("Road replacement was not started because texture preparation failed or was cancelled: ruleId='{0}'", ruleId) */;
                 return;
             }
 
@@ -828,9 +828,9 @@ namespace AutomaticTextureReplacer
                             });
                         }
                     }
-                    catch (Exception exception)
+                    catch (Exception)
                     {
-                        Mod.Log.Warn(exception, "Could not create previews for the RoadEU atlas regions");
+                        /* Mod.Log.Warn(exception, "Could not create previews for the RoadEU atlas regions") */;
                     }
                     finally
                     {
@@ -935,9 +935,9 @@ namespace AutomaticTextureReplacer
                 readback.Apply(false, false);
                 return "data:image/png;base64," + Convert.ToBase64String(readback.EncodeToPNG());
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not crop a road atlas region preview: " + region.Name);
+                /* Mod.Log.Warn(exception, "Could not crop a road atlas region preview: " + region.Name) */;
                 return null;
             }
             finally

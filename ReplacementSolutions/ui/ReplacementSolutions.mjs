@@ -189,7 +189,7 @@ const register = (moduleRegistry) => {
       try {
         catalog = JSON.parse(catalogJson || "[]");
       } catch (error) {
-        console.error("[ReplacementSolutions] Could not read surface catalog for game-menu context clicks", error);
+        /* console.error("[ReplacementSolutions] Could not read surface catalog for game-menu context clicks", error); */
         return undefined;
       }
 
@@ -267,7 +267,7 @@ const register = (moduleRegistry) => {
           if (matches.length === 1) exact = matches[0];
         }
         if (entityIndex != null && entityVersion != null && !exact) {
-          console.warn("[ReplacementSolutions] Menu item absent from surface catalog", JSON.stringify({ entity, name: item?.name, iconMatches: (byMenuIcon.get(normalizeMenuIcon(tile.querySelector(`img.${thumbnailClass}`)?.getAttribute("src"))) || []).map((surface) => ({ id: surface.id, name: surface.name, group: surface.group })) }));
+          /* console.warn("[ReplacementSolutions] Menu item absent from surface catalog", JSON.stringify({ entity, name: item?.name, iconMatches: (byMenuIcon.get(normalizeMenuIcon(tile.querySelector(`img.${thumbnailClass}`)?.getAttribute("src"))) || []).map((surface) => ({ id: surface.id, name: surface.name, group: surface.group })) })); */
         }
         const image = tile.querySelector(`img.${thumbnailClass}`);
         const icon = normalizeMenuIcon(image?.getAttribute("src") || image?.currentSrc);
@@ -525,7 +525,7 @@ const register = (moduleRegistry) => {
           .flatMap((surface) => [surface.thumbnail, surface.tooltipThumbnail])
           .filter((src) => src && !src.startsWith("thumbnail://"));
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid surface catalog while warming thumbnails", error);
+        /* console.error("[ReplacementSolutions] Invalid surface catalog while warming thumbnails", error); */
         return [];
       }
     }, [catalogJson]);
@@ -561,7 +561,7 @@ const register = (moduleRegistry) => {
     const road = roadCatalogById.get((rule.sourceRoadIds || [])[0]);
     let areas = [];
     try { areas = JSON.parse(road?.areasJson || "[]"); }
-    catch (error) { console.error("[ReplacementSolutions] Invalid road area catalog", error); }
+    catch (error) { /* console.error("[ReplacementSolutions] Invalid road area catalog", error); */ }
     const areaReplacements = rule.roadAreaReplacements || {};
     const areaTiles = areas.map((area) => {
       const replacementId = areaReplacements[area.id];
@@ -652,7 +652,7 @@ const register = (moduleRegistry) => {
       try {
         return JSON.parse(catalogJson || "[]");
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid surface catalog", error);
+        /* console.error("[ReplacementSolutions] Invalid surface catalog", error); */
         return [];
       }
     }, [catalogJson]);
@@ -664,7 +664,7 @@ const register = (moduleRegistry) => {
       try {
         return JSON.parse(areaCatalogJson || "[]");
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid special industry catalog", error);
+        /* console.error("[ReplacementSolutions] Invalid special industry catalog", error); */
         return [];
       }
     }, [areaCatalogJson]);
@@ -672,7 +672,7 @@ const register = (moduleRegistry) => {
       try {
         return JSON.parse(contextJson || "{}");
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid surface picker context", error);
+        /* console.error("[ReplacementSolutions] Invalid surface picker context", error); */
         return {};
       }
     }, [contextJson]);
@@ -820,7 +820,7 @@ const register = (moduleRegistry) => {
           });
           trigger("replacementsolutions", "saveRoadRules", JSON.stringify(updatedRules));
         } catch (error) {
-          console.error("[ReplacementSolutions] Failed to apply road area surface selection", error);
+          /* console.error("[ReplacementSolutions] Failed to apply road area surface selection", error); */
         }
         closePicker();
         return;
@@ -1081,7 +1081,7 @@ const register = (moduleRegistry) => {
       try {
         return JSON.parse(catalogJson || "[]");
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid surface catalog", error);
+        /* console.error("[ReplacementSolutions] Invalid surface catalog", error); */
         return [];
       }
     }, [catalogJson]);
@@ -1090,7 +1090,7 @@ const register = (moduleRegistry) => {
       try {
         return JSON.parse(areaCatalogJson || "[]");
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid special industry catalog", error);
+        /* console.error("[ReplacementSolutions] Invalid special industry catalog", error); */
         return [];
       }
     }, [areaCatalogJson]);
@@ -1135,7 +1135,7 @@ const register = (moduleRegistry) => {
           Number.isFinite(Number(rule.id)) ? Math.max(highest, Number(rule.id)) : highest, 0);
         nextAreaRuleId.current = Math.max(nextAreaRuleId.current, highestNumericId + 1);
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid saved area rules", error);
+        /* console.error("[ReplacementSolutions] Invalid saved area rules", error); */
         areaRulesRef.current = [];
         setAreaRules([]);
       }

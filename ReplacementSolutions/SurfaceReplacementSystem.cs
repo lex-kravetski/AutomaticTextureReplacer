@@ -206,10 +206,10 @@ namespace AutomaticTextureReplacer
                 });
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Surface replacement request queued: mode={0}, ruleId={1}",
                 string.IsNullOrWhiteSpace(requestedRuleId) ? "Replace All" : "single rule",
-                string.IsNullOrWhiteSpace(requestedRuleId) ? "all enabled" : requestedRuleId);
+                string.IsNullOrWhiteSpace(requestedRuleId) ? "all enabled" : requestedRuleId); */
         }
 
         public static void QueueRevertAll()
@@ -230,10 +230,10 @@ namespace AutomaticTextureReplacer
                 });
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Special-industry area replacement request queued: mode={0}, ruleId={1}",
                 string.IsNullOrWhiteSpace(requestedRuleId) ? "Replace All" : "single rule",
-                string.IsNullOrWhiteSpace(requestedRuleId) ? "all enabled" : requestedRuleId);
+                string.IsNullOrWhiteSpace(requestedRuleId) ? "all enabled" : requestedRuleId); */
         }
 
         public static void QueueAreaRevertAll()
@@ -258,7 +258,7 @@ namespace AutomaticTextureReplacer
                 });
             }
 
-            Mod.Log.InfoFormat("Revert All request queued: areas={0}", areas);
+            /* Mod.Log.InfoFormat("Revert All request queued: areas={0}", areas); */
         }
 
         public static void QueueConstructionBatchRefresh(

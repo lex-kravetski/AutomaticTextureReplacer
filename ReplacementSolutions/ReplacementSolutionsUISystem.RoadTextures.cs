@@ -75,7 +75,7 @@ namespace AutomaticTextureReplacer
                 .ToArray();
             if (rulesToGenerate.Length == 0)
             {
-                Mod.Log.Info("Road startup texture capture skipped: no saved road rules have area replacements");
+                /* Mod.Log.Info("Road startup texture capture skipped: no saved road rules have area replacements") */;
                 return;
             }
 
@@ -86,9 +86,9 @@ namespace AutomaticTextureReplacer
                 generation.CaptureAfterFrame = m_RoadTextureFrameCounter + 1;
             }
 
-            Mod.Log.InfoFormat("Road startup texture source capture scheduled: rules={0}, areaReplacements={1}",
+            /* Mod.Log.InfoFormat("Road startup texture source capture scheduled: rules={0}, areaReplacements={1}",
                 rulesToGenerate.Length,
-                rulesToGenerate.Sum(rule => rule.roadAreaReplacements.Count));
+                rulesToGenerate.Sum(rule => rule.roadAreaReplacements.Count)) */;
         }
 
         private void CompleteRoadTexturePreparation(RoadTextureGenerationState generation)
@@ -165,7 +165,7 @@ namespace AutomaticTextureReplacer
                     catch (Exception exception)
                     {
                         state.CaptureError = exception;
-                        Mod.Log.Error(exception, "Could not prepare RoadEU textures for rule " + rule.id);
+                        /* Mod.Log.Error(exception, "Could not prepare RoadEU textures for rule " + rule.id) */;
                     }
                     state.CaptureFinished = true;
                     CompleteRoadTexturePreparation(state);
@@ -183,9 +183,13 @@ namespace AutomaticTextureReplacer
 
                 bool succeeded = state.Task.Status == TaskStatus.RanToCompletion;
                 if (state.Task.IsFaulted)
-                    Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key);
+                    {
+                        /* Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key) */;
+                    }
                 else if (succeeded)
-                    Mod.Log.InfoFormat("Road texture source capture completed: ruleId='{0}'", entry.Key);
+                    {
+                        /* Mod.Log.InfoFormat("Road texture source capture completed: ruleId='{0}'", entry.Key) */;
+                    }
 
                 state.Cancellation.Dispose();
                 if (m_PendingRoadReplacementRules.Remove(entry.Key))
@@ -193,10 +197,12 @@ namespace AutomaticTextureReplacer
                     if (succeeded)
                     {
                         RoadReplacementSystem.QueueReplacement(entry.Key.ToString(), Mod.Settings?.RoadRulesJson ?? "[]");
-                        Mod.Log.InfoFormat("Road replacement queued after texture preparation: ruleId='{0}'", entry.Key);
+                        /* Mod.Log.InfoFormat("Road replacement queued after texture preparation: ruleId='{0}'", entry.Key) */;
                     }
                     else
-                        Mod.Log.WarnFormat("Road replacement was not started because texture preparation did not complete: ruleId='{0}'", entry.Key);
+                    {
+                        /* Mod.Log.WarnFormat("Road replacement was not started because texture preparation did not complete: ruleId='{0}'", entry.Key) */;
+                    }
                 }
             }
         }
@@ -218,9 +224,9 @@ namespace AutomaticTextureReplacer
             {
                 return JSON.MakeInto<List<RoadTextureRule>>(JSON.Load(json ?? "[]")) ?? new List<RoadTextureRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Warn(exception, "Could not read road texture replacement rules");
+                /* Mod.Log.Warn(exception, "Could not read road texture replacement rules") */;
                 return new List<RoadTextureRule>();
             }
         }
@@ -256,12 +262,12 @@ namespace AutomaticTextureReplacer
                 RoadAtlasRegion region = RoadAtlasRegions.RoadEu.FirstOrDefault(item => item.Id == replacement.Key);
                 if (region == null)
                 {
-                    Mod.Log.WarnFormat("Road texture replacement region is not defined: area='{0}'", replacement.Key);
+                    /* Mod.Log.WarnFormat("Road texture replacement region is not defined: area='{0}'", replacement.Key) */;
                     continue;
                 }
                 if (!replacementSurfaces.TryGetValue(replacement.Value, out RoadSurfaceInfo replacementInfo))
                 {
-                    Mod.Log.WarnFormat("Road texture replacement surface was not found: surfaceId='{0}', area='{1}'", replacement.Value, region.Name);
+                    /* Mod.Log.WarnFormat("Road texture replacement surface was not found: surfaceId='{0}', area='{1}'", replacement.Value, region.Name) */;
                     continue;
                 }
 
@@ -271,8 +277,8 @@ namespace AutomaticTextureReplacer
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", normalProperty);
             }
 
-            Mod.Log.InfoFormat("Road texture inputs captured without atlas baking: ruleId='{0}', mappedRegions={1}",
-                rule.id, (rule.roadAreaReplacements ?? new Dictionary<string, string>()).Count);
+            /* Mod.Log.InfoFormat("Road texture inputs captured without atlas baking: ruleId='{0}', mappedRegions={1}",
+                rule.id, (rule.roadAreaReplacements ?? new Dictionary<string, string>()).Count) */;
         }
 
         private static void CaptureRoadSurfaceTexture(int ruleId, RoadAtlasRegion region, RoadSurfaceInfo replacement,
@@ -282,11 +288,15 @@ namespace AutomaticTextureReplacer
                 sourceProperty, out TextureAsset asset, out Texture materialTexture))
             {
                 if (sourceProperty == "_NormalMap")
-                    Mod.Log.InfoFormat("Road replacement optional normal map is absent: ruleId='{0}', area='{1}', surface='{2}'; keeping the road's original normal map",
-                        ruleId, region.Name, replacement.Prefab.name);
+                    {
+                        /* Mod.Log.InfoFormat("Road replacement optional normal map is absent: ruleId='{0}', area='{1}', surface='{2}'; keeping the road's original normal map",
+                        ruleId, region.Name, replacement.Prefab.name) */;
+                    }
                 else
-                    Mod.Log.WarnFormat("Road replacement map not found: ruleId='{0}', area='{1}', surface='{2}', map='{3}'",
-                        ruleId, region.Name, replacement.Prefab.name, sourceProperty);
+                {
+                    /* Mod.Log.WarnFormat("Road replacement map not found: ruleId='{0}', area='{1}', surface='{2}', map='{3}'",
+                        ruleId, region.Name, replacement.Prefab.name, sourceProperty) */;
+                }
                 return;
             }
 
@@ -295,11 +305,11 @@ namespace AutomaticTextureReplacer
                 : replacement.RuntimeMaterial;
             string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
             RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
-            Mod.Log.InfoFormat("Road texture input captured: ruleId='{0}', area='{1}', surface='{2}', source='{3}', destination='{4}', asset='{5}', texture='{6}', keywords=[{7}]",
+            /* Mod.Log.InfoFormat("Road texture input captured: ruleId='{0}', area='{1}', surface='{2}', source='{3}', destination='{4}', asset='{5}', texture='{6}', keywords=[{7}]",
                 ruleId, region.Name, replacement.Prefab.name, sourceProperty, destinationProperty,
                 asset != null ? asset.name : "<material texture>",
                 materialTexture != null ? materialTexture.name + " " + materialTexture.width + "x" + materialTexture.height : "<asset>",
-                string.Join(",", keywords.OrderBy(keyword => keyword, StringComparer.Ordinal)));
+                string.Join(",", keywords.OrderBy(keyword => keyword, StringComparer.Ordinal))) */;
         }
 
         private static bool TryGetRenderedAreaTexture(RenderedArea renderedArea, Material fallbackMaterial, string property,
@@ -350,7 +360,7 @@ namespace AutomaticTextureReplacer
             foreach (string file in Directory.GetFiles(directory, prefix + "*.png", SearchOption.TopDirectoryOnly))
             {
                 try { File.Delete(file); }
-                catch (Exception exception) { Mod.Log.Warn(exception, "Could not remove an obsolete temporary road texture: " + file); }
+                catch (Exception) { /* Mod.Log.Warn(exception, "Could not remove an obsolete temporary road texture: " + file) */; }
             }
         }
 

@@ -46,7 +46,7 @@ namespace AutomaticTextureReplacer
             m_MissingDecalMaterialSinceFrame.Clear();
             m_AppliedReplacementMaterials.Clear();
             m_AppliedReplacementMaterialSources.Clear();
-            Mod.Log.Info("Pending automatic construction surface replacements cancelled for Revert All");
+            /* Mod.Log.Info("Pending automatic construction surface replacements cancelled for Revert All"); */
 
             int scanned = 0;
             int alreadyDefault = 0;
@@ -77,10 +77,10 @@ namespace AutomaticTextureReplacer
                             if (skippedExamples < 12)
                             {
                                 Entity currentPrefab = EntityManager.GetComponentData<PrefabRef>(area).m_Prefab;
-                                Mod.Log.WarnFormat(
+                                /* Mod.Log.WarnFormat(
                                     "Revert All skipped area without a matching asset sub-area: area={0}, currentSurface='{1}'",
                                     area,
-                                    m_PrefabSystem.GetPrefabName(currentPrefab));
+                                    m_PrefabSystem.GetPrefabName(currentPrefab)); */
                                 skippedExamples++;
                             }
                             continue;
@@ -101,13 +101,13 @@ namespace AutomaticTextureReplacer
                             DefaultPrefab = defaultPrefab,
                         });
                         changed++;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Surface revert scheduled: area={0}, owner={1}, assetSubAreaIndex={2}, previous='{3}', default='{4}'",
                             area,
                             owner,
                             slot,
                             previousName,
-                            defaultName);
+                            defaultName); */
                     }
                 }
             }
@@ -147,11 +147,11 @@ namespace AutomaticTextureReplacer
                             DefaultPrefab = originalPrefab,
                         });
                         changed++;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Special-industry lot revert scheduled: area={0}, previous='{1}', original='{2}'",
                             area,
                             m_PrefabSystem.GetPrefabName(currentPrefab),
-                            m_PrefabSystem.GetPrefabName(originalPrefab));
+                            m_PrefabSystem.GetPrefabName(originalPrefab)); */
                     }
                 }
 
@@ -159,13 +159,13 @@ namespace AutomaticTextureReplacer
             }
 
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Revert All scan finished: areasOnly={0}, surfaceAreas={1}, changed={2}, alreadyDefault={3}, noDefaultMapping={4}",
                 areasOnly,
                 scanned,
                 changed,
                 alreadyDefault,
-                noDefaultMapping);
+                noDefaultMapping); */
         }
 
         /// <summary>
@@ -220,12 +220,12 @@ namespace AutomaticTextureReplacer
                     SourceName = sourceName,
                     TargetName = targetName,
                 });
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Temporary surface replacement queued for safe batch release: area={0}, source='{1}', target='{2}', oldBatch={3}",
                     area,
                     sourceName,
                     targetName,
-                    originalBatchIndex);
+                    originalBatchIndex); */
                 return true;
             }
 
@@ -288,11 +288,11 @@ namespace AutomaticTextureReplacer
                 Batch batch = EntityManager.GetComponentData<Batch>(area);
                 if (batch.m_AllocatedSize != 0)
                 {
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Temporary surface batch release has not completed; keeping original prefab: area={0}, allocated={1}, oldBatch={2}",
                         area,
                         batch.m_AllocatedSize,
-                        batch.m_BatchIndex);
+                        batch.m_BatchIndex); */
                     if (hadTemp && !EntityManager.HasComponent<Temp>(area))
                     {
                         EntityManager.AddComponentData(area, originalTemp);
@@ -333,12 +333,12 @@ namespace AutomaticTextureReplacer
                 trace.TargetPrefab = targetPrefab;
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Temporary construction surface replaced after old batch release: area={0}, source='{1}', target='{2}', oldBatch={3}",
                 area,
                 sourceName,
                 targetName,
-                originalBatchIndex);
+                originalBatchIndex); */
             return true;
         }
 
@@ -521,13 +521,13 @@ namespace AutomaticTextureReplacer
                 }
             }
             commandBuffer.RemoveComponent<SpecialIndustrySurfaceOverlayState>(industryRoot);
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Special-industry surface overlay reverted: root={0}, overlay={1}, target='{2}'",
                 industryRoot,
                 overlay,
                 overlayState.TargetSurfacePrefab != Entity.Null
                     ? m_PrefabSystem.GetPrefabName(overlayState.TargetSurfacePrefab)
-                    : "<none>");
+                    : "<none>"); */
             return true;
         }
 
@@ -596,14 +596,14 @@ namespace AutomaticTextureReplacer
             if (m_PrefabSystem.TryGetPrefab<PrefabBase>(targetPrefab, out PrefabBase target) &&
                 target != null && target.TryGet<RenderedArea>(out RenderedArea targetRendered) && targetRendered != null)
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Copied source surface decal layer mask: source='{0}', effectiveMask=0x{1:X}, target='{2}', previousMask={3}, materialHasMask={4}, batch={5}",
                     m_PrefabSystem.GetPrefabName(sourcePrefab),
                     sourceDecalLayerMask,
                     m_PrefabSystem.GetPrefabName(targetPrefab),
                     targetRendered.m_DecalLayerMask,
                     hasDecalLayerMask,
-                    batchIndex);
+                    batchIndex); */
             }
         }
 
@@ -612,11 +612,11 @@ namespace AutomaticTextureReplacer
             string key = sourcePrefab.Index + ":" + targetPrefab.Index + ":" + reason;
             if (m_LoggedDecalMaskIssues.Add(key))
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Could not copy replacement surface decal layer mask: source='{0}', target='{1}', reason={2}",
                     m_PrefabSystem.GetPrefabName(sourcePrefab),
                     m_PrefabSystem.GetPrefabName(targetPrefab),
-                    reason);
+                    reason); */
             }
         }
 
@@ -683,7 +683,7 @@ namespace AutomaticTextureReplacer
                         {
                             int2 nodeRange = prefabSubAreas[i].m_NodeRange;
                             float distance = GetSubAreaGeometryDistance(areaNodes, ownerTransform, prefabNodes, nodeRange);
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Revert geometry candidate: area={0}, owner={1}, ownerAsset='{2}', runtimeIndex={3}, slot={4}, areaNodes={5}, range=({6},{7}), meanBoundaryDistance={8:F3}m",
                                 area,
                                 candidateOwner,
@@ -693,7 +693,7 @@ namespace AutomaticTextureReplacer
                                 areaNodes.Length,
                                 nodeRange.x,
                                 nodeRange.y,
-                                distance);
+                                distance); */
                             if (distance == float.MaxValue)
                             {
                                 continue;
@@ -717,13 +717,13 @@ namespace AutomaticTextureReplacer
                             slot = bestSlot;
                             defaultPrefab = bestDefaultSurface;
                             matchesDefault = bestMatchesDefault;
-                            Mod.Log.InfoFormat(
+                            /* Mod.Log.InfoFormat(
                                 "Revert geometry selected: area={0}, owner={1}, slot={2}, meanBoundaryDistance={3:F3}m, default='{4}'",
                                 area,
                                 owner,
                                 slot,
                                 bestDistance,
-                                m_PrefabSystem.GetPrefabName(defaultPrefab));
+                                m_PrefabSystem.GetPrefabName(defaultPrefab)); */
                             return true;
                         }
                     }
@@ -920,10 +920,10 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Revert All prefab updates applied: applied={0}, missing={1}; rebuilding area render batches",
                 applied,
-                missing);
+                missing); */
             RebuildAreaBatchCaches();
             m_PendingRevertChanges.Clear();
         }
@@ -935,7 +935,7 @@ namespace AutomaticTextureReplacer
             int selectedRuleId = 0;
             if (replaceSingleRule && !int.TryParse(request.RuleId, out selectedRuleId))
             {
-                Mod.Log.WarnFormat("Surface replacement ignored: invalid rule id '{0}'", request.RuleId);
+                /* Mod.Log.WarnFormat("Surface replacement ignored: invalid rule id '{0}'", request.RuleId); */
                 return;
             }
 
@@ -1000,9 +1000,9 @@ namespace AutomaticTextureReplacer
                 if (originalSurfaceId != null)
                 {
                     surfaceIdsByEntity[surface.Key] = originalSurfaceId;
-                    Mod.Log.InfoFormat("Resolved parenthesized surface wrapper: wrapper='{0}', source='{1}'",
+                    /* Mod.Log.InfoFormat("Resolved parenthesized surface wrapper: wrapper='{0}', source='{1}'",
                         m_PrefabSystem.GetPrefabName(surface.Key),
-                        GetSurfaceDisplayName(originalSurfaceId, surfaceEntitiesById));
+                        GetSurfaceDisplayName(originalSurfaceId, surfaceEntitiesById)); */
                 }
             }
 
@@ -1012,13 +1012,13 @@ namespace AutomaticTextureReplacer
                 rules = JSON.MakeInto<List<SurfaceReplacementRule>>(JSON.Load(request.RulesJson)) ??
                         new List<SurfaceReplacementRule>();
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Failed to read surface replacement rules");
+                /* Mod.Log.Error(exception, "Failed to read surface replacement rules"); */
                 return;
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Surface replacement started: mode={0}, ruleId={1}, ruleCount={2}, scope={3}, surfaceAreaCount={4}, lotAreaCount={5}, catalogSurfaceCount={6}",
                 replaceSingleRule ? "single rule" : "Replace All",
                 replaceSingleRule ? selectedRuleId.ToString() : "all enabled",
@@ -1026,7 +1026,7 @@ namespace AutomaticTextureReplacer
                 Mod.Settings?.ReplacementScope ?? "assets",
                 m_SurfaceAreaQuery.CalculateEntityCount(),
                 m_SpecialIndustryAreaQuery.CalculateEntityCount(),
-                surfaceEntitiesById.Count);
+                surfaceEntitiesById.Count); */
 
             LogSpecialIndustryAreaInventory(operationId);
 
@@ -1042,21 +1042,21 @@ namespace AutomaticTextureReplacer
                 {
                     if (!replaceSingleRule)
                     {
-                        Mod.Log.InfoFormat("Replacement rule skipped: id={0}, enabled=false", rule.id);
+                        /* Mod.Log.InfoFormat("Replacement rule skipped: id={0}, enabled=false", rule.id); */
                     }
                     continue;
                 }
 
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Replacement rule selected: id={0}, enabled={1}, source=[{2}], target=[{3}]",
                     rule.id,
                     rule.enabled,
                     DescribeSurfaceIds(rule.sourceSurfaceIds, surfaceEntitiesById),
-                    DescribeSurfaceIds(rule.targetSurfaceIds, surfaceEntitiesById));
+                    DescribeSurfaceIds(rule.targetSurfaceIds, surfaceEntitiesById)); */
 
                 if (rule.sourceSurfaceIds == null || rule.targetSurfaceIds == null)
                 {
-                    Mod.Log.WarnFormat("Replacement rule skipped: id={0} has a null source or target list", rule.id);
+                    /* Mod.Log.WarnFormat("Replacement rule skipped: id={0} has a null source or target list", rule.id); */
                     continue;
                 }
 
@@ -1078,20 +1078,20 @@ namespace AutomaticTextureReplacer
                 if (targets.Count > 0)
                 {
                     replacementsBySource[pair.Key] = targets;
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Replacement mapping built: source='{0}' -> [{1}]",
                         GetSurfaceDisplayName(pair.Key, surfaceEntitiesById),
-                        string.Join(", ", targets.Select(m_PrefabSystem.GetPrefabName)));
+                        string.Join(", ", targets.Select(m_PrefabSystem.GetPrefabName))); */
                 }
                 else
                 {
-                    Mod.Log.WarnFormat("Replacement mapping unusable: source='{0}' has no distinct valid target", GetSurfaceDisplayName(pair.Key, surfaceEntitiesById));
+                    /* Mod.Log.WarnFormat("Replacement mapping unusable: source='{0}' has no distinct valid target", GetSurfaceDisplayName(pair.Key, surfaceEntitiesById)); */
                 }
             }
 
             if (replacementsBySource.Count == 0)
             {
-                Mod.Log.Warn("Surface replacement stopped: no usable source-to-target mappings were built");
+                /* Mod.Log.Warn("Surface replacement stopped: no usable source-to-target mappings were built"); */
                 return;
             }
 
@@ -1119,11 +1119,11 @@ namespace AutomaticTextureReplacer
                     if (IsIndustryExtractionArea(areaEntity, specialIndustryOwner))
                     {
                         skippedOutOfScopeAreas++;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Surface area delegated to special-industry lot scan: area={0}, industry={1}, prefab='{2}'",
                             areaEntity,
                             specialIndustryOwner,
-                            m_PrefabSystem.GetPrefabName(prefabRef.m_Prefab));
+                            m_PrefabSystem.GetPrefabName(prefabRef.m_Prefab)); */
                         continue;
                     }
                     bool isAssetSurface = buildingEntity != Entity.Null;
@@ -1150,11 +1150,11 @@ namespace AutomaticTextureReplacer
                     if (!surfaceIdsByEntity.TryGetValue(prefabRef.m_Prefab, out string sourceId))
                     {
                         unmatched++;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Surface area scanned: asset='{0}', areaEntity={1}, surfacePrefab='{2}', result=no catalog match",
                             assetName,
                             areaEntity,
-                            m_PrefabSystem.GetPrefabName(prefabRef.m_Prefab));
+                            m_PrefabSystem.GetPrefabName(prefabRef.m_Prefab)); */
                         continue;
                     }
 
@@ -1162,11 +1162,11 @@ namespace AutomaticTextureReplacer
                     if (!replacementsBySource.TryGetValue(sourceId, out List<Entity> targets))
                     {
                         unmatched++;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Surface area scanned: asset='{0}', areaEntity={1}, surface='{2}', result=no matching rule",
                             assetName,
                             areaEntity,
-                            sourceName);
+                            sourceName); */
                         continue;
                     }
 
@@ -1184,7 +1184,7 @@ namespace AutomaticTextureReplacer
                     scheduledAreas.Add(areaEntity);
 
                     queued++;
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Surface prefab replacement scheduled: asset='{0}', ownerEntity={1}, areaEntity={2}, areaOwner={3}, source='{4}', replacement='{5}', candidateCount={6}",
                         assetName,
                         buildingEntity,
@@ -1192,33 +1192,33 @@ namespace AutomaticTextureReplacer
                         ownerEntity,
                         sourceName,
                         m_PrefabSystem.GetPrefabName(replacement),
-                        targets.Count);
+                        targets.Count); */
                 }
             }
 
             foreach (KeyValuePair<string, List<string>> asset in surfacesByAsset)
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Surface inventory before replacement: asset='{0}', areaCount={1}, surfaces=[{2}]",
                     asset.Key,
                     asset.Value.Count,
-                    string.Join("; ", asset.Value));
+                    string.Join("; ", asset.Value)); */
             }
 
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Surface replacement scan finished: scannedSurfaceAreas={0}, assetsWithSurfaceAreas={1}, skippedOutOfScopeAreas={2}, unmatchedSurfaceAreas={3}, replacementsQueued={4}, sourceMappings={5}",
                 scanned,
                 scannedAssets.Count,
                 skippedOutOfScopeAreas,
                 unmatched,
                 queued,
-                replacementsBySource.Count);
+                replacementsBySource.Count); */
             if (hasUpdateCommandBuffer)
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Surface prefab update batch submitted: operationId={0}, areaCount={1}",
                     operationId,
-                    queued);
+                    queued); */
             }
         }
 
