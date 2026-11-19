@@ -281,16 +281,25 @@ namespace AutomaticTextureReplacer
             if (!TryGetRenderedAreaTexture(replacement.RenderedArea, replacement.RuntimeMaterial,
                 sourceProperty, out TextureAsset asset, out Texture materialTexture))
             {
-                Mod.Log.WarnFormat("Road replacement map not found: ruleId='{0}', area='{1}', surface='{2}', map='{3}'",
-                    ruleId, region.Name, replacement.Prefab.name, sourceProperty);
+                if (sourceProperty == "_NormalMap")
+                    Mod.Log.InfoFormat("Road replacement optional normal map is absent: ruleId='{0}', area='{1}', surface='{2}'; keeping the road's original normal map",
+                        ruleId, region.Name, replacement.Prefab.name);
+                else
+                    Mod.Log.WarnFormat("Road replacement map not found: ruleId='{0}', area='{1}', surface='{2}', map='{3}'",
+                        ruleId, region.Name, replacement.Prefab.name, sourceProperty);
                 return;
             }
 
-            RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture);
-            Mod.Log.InfoFormat("Road texture input captured: ruleId='{0}', area='{1}', surface='{2}', source='{3}', destination='{4}', asset='{5}', texture='{6}'",
+            Material sourceMaterial = replacement.RenderedArea.m_Material != null
+                ? replacement.RenderedArea.m_Material
+                : replacement.RuntimeMaterial;
+            string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
+            RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
+            Mod.Log.InfoFormat("Road texture input captured: ruleId='{0}', area='{1}', surface='{2}', source='{3}', destination='{4}', asset='{5}', texture='{6}', keywords=[{7}]",
                 ruleId, region.Name, replacement.Prefab.name, sourceProperty, destinationProperty,
                 asset != null ? asset.name : "<material texture>",
-                materialTexture != null ? materialTexture.name + " " + materialTexture.width + "x" + materialTexture.height : "<asset>");
+                materialTexture != null ? materialTexture.name + " " + materialTexture.width + "x" + materialTexture.height : "<asset>",
+                string.Join(",", keywords.OrderBy(keyword => keyword, StringComparer.Ordinal)));
         }
 
         private static bool TryGetRenderedAreaTexture(RenderedArea renderedArea, Material fallbackMaterial, string property,

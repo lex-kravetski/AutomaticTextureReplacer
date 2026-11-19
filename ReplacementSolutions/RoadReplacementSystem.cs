@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Colossal.IO.AssetDatabase;
+using Colossal.Mathematics;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Common;
@@ -15,6 +17,7 @@ using Game.SceneFlow;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace AutomaticTextureReplacer
@@ -26,10 +29,27 @@ namespace AutomaticTextureReplacer
     /// </summary>
     public sealed partial class RoadReplacementSystem : GameSystemBase
     {
-        internal struct RoadReplacementState : IComponentData
+        private sealed class PendingRoadConditionTransfer
         {
-            public int RuleId;
-            public Entity OriginalRoadPrefab;
+            public NetCondition NetCondition;
+            public bool HasNetCondition;
+            public int FramesWaiting;
+            public readonly List<LaneWearSnapshot> Lanes = new List<LaneWearSnapshot>();
+        }
+
+        private struct LaneWearSnapshot
+        {
+            public Entity Entity;
+            public float3 Midpoint;
+            public float Wear;
+            public bool IsParkingLane;
+        }
+
+        private struct LaneWearTarget
+        {
+            public Entity Entity;
+            public float3 Midpoint;
+            public bool IsParkingLane;
         }
 
         private sealed class Request
@@ -54,9 +74,14 @@ namespace AutomaticTextureReplacer
         private int m_RoadReplacementWatchFrames;
         private readonly Dictionary<string, string> m_WatchedMaterialStates = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<Entity, string> m_WatchedRoadCompositions = new Dictionary<Entity, string>();
+        private readonly Dictionary<Entity, PendingRoadConditionTransfer> m_PendingRoadConditionTransfers =
+            new Dictionary<Entity, PendingRoadConditionTransfer>();
         private EntityQuery m_RoadPrefabQuery;
         private EntityQuery m_RoadInstanceQuery;
         private EntityQuery m_NewRoadInstanceQuery;
+        private EntityQuery m_LaneConditionQuery;
+        private const string ReplacementRoadNameMarker = " (replacement) ";
+        private const string LegacyReplacementRoadNameMarker = " - Replacement Solutions Rule ";
         private PrefabSystem m_PrefabSystem;
         private ILocalAssetDatabase m_RuntimeAssetDatabase;
         private Task m_RuntimeAssetDatabaseRegistration;
@@ -98,7 +123,12 @@ namespace AutomaticTextureReplacer
             m_NewRoadInstanceQuery = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadWrite<Composition>(), ComponentType.ReadOnly<Created>() },
-                None = new[] { ComponentType.ReadOnly<PrefabData>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<RoadReplacementState>() },
+                None = new[] { ComponentType.ReadOnly<PrefabData>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            m_LaneConditionQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<LaneCondition>(), ComponentType.ReadOnly<Owner>(), ComponentType.ReadOnly<Curve>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
             });
             m_RuntimeAssetDatabase = AssetDatabase.GetTransient();
             m_RuntimeAssetDatabaseRegistration = AssetDatabase.global.RegisterDatabase(m_RuntimeAssetDatabase);
@@ -115,6 +145,7 @@ namespace AutomaticTextureReplacer
             // have now been processed by the normal PrefabUpdate phase.
             m_RuntimePrefabsPendingUpdate = false;
 
+            RestorePendingRoadConditions();
             MonitorRoadReplacementInputs();
             if (!EnsureRuntimeAssetDatabaseReady()) return;
 
@@ -301,6 +332,9 @@ namespace AutomaticTextureReplacer
                 }
             }
 
+            ExportRoadNormalDiagnostics(rule.id, replacementPieces.Keys);
+            ExportRoadColorDiagnostics(rule.id, replacementPieces.Keys);
+
             Mod.Log.InfoFormat(
                 "Road pipeline stage 1/4: rule data resolved; sourcePrefabs={0}, replacementRoadPrefabs={1}, replacementPieces={2}, replacementLodPrefabs={3}, clonedMaterials={4}, cachedTextures={5}; road instances will receive PrefabRef changes and the game will rebuild Composition and batches",
                 sourceRoads.Count, replacementRoads.Count, replacementPieces.Count, m_ReplacementLodPrefabs.Count,
@@ -311,20 +345,258 @@ namespace AutomaticTextureReplacer
             if (onlyRoads == null)
             {
                 using NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp);
+                Dictionary<Entity, List<LaneWearSnapshot>> laneSnapshots = CaptureLaneWearSnapshots(roads);
                 foreach (Entity road in roads)
                 {
-                    if (TryApplyToMatchingRoad(rule.id, road, sourceRoads, replacementRoads, ref roadsScanned)) roadsChanged++;
+                    if (TryApplyToMatchingRoad(rule.id, road, sourceRoads, replacementRoads, laneSnapshots, ref roadsScanned)) roadsChanged++;
                 }
             }
             else
+            {
+                Dictionary<Entity, List<LaneWearSnapshot>> laneSnapshots = CaptureLaneWearSnapshots(onlyRoads);
                 foreach (Entity road in onlyRoads)
-                    if (TryApplyToMatchingRoad(rule.id, road, sourceRoads, replacementRoads, ref roadsScanned)) roadsChanged++;
+                    if (TryApplyToMatchingRoad(rule.id, road, sourceRoads, replacementRoads, laneSnapshots, ref roadsScanned)) roadsChanged++;
+            }
 
             string mappings = string.Join("; ", (rule.roadAreaReplacements ?? new Dictionary<string, string>())
                 .Select(entry => entry.Key + "=" + entry.Value));
             Mod.Log.InfoFormat("Road replacement applied: ruleId='{0}', mappings=[{1}], sourcePrefabs={2}, replacementRoadPrefabs={3}, clonedPieces={4}, roadsScanned={5}, roadsChanged={6}; Composition and batches are delegated to the game pipeline",
                 rule.id, mappings, sourceRoads.Count, replacementRoads.Count, replacementPieces.Count, roadsScanned, roadsChanged);
             StartRoadReplacementInputWatch();
+        }
+
+        private void ExportRoadNormalDiagnostics(int ruleId, IEnumerable<Entity> sourcePieceEntities)
+        {
+            string userDataPath = Environment.GetEnvironmentVariable("CSII_USERDATAPATH");
+            if (string.IsNullOrWhiteSpace(userDataPath))
+                userDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "Colossal Order", "Cities Skylines II");
+            string directory = Path.Combine(userDataPath, "ModsData", "Replacement Solutions", "textures");
+            try
+            {
+                Directory.CreateDirectory(directory);
+                string prefix = "RoadNormals_Rule_" + ruleId + "_";
+                string selectedRoadwayPath = Path.Combine(directory, prefix + "Selected_Roadway.png");
+                string selectedSidewalkPath = Path.Combine(directory, prefix + "Selected_Sidewalk.png");
+                string roadEuPath = Path.Combine(directory, prefix + "Original_RoadEU.png");
+                string worldspacePath = Path.Combine(directory, prefix + "Original_Worldspace.png");
+                foreach (string oldFile in new[] { selectedRoadwayPath, selectedSidewalkPath, roadEuPath, worldspacePath })
+                {
+                    if (!File.Exists(oldFile)) continue;
+                    try { File.Delete(oldFile); }
+                    catch (Exception exception) { Mod.Log.Warn(exception, "Could not remove stale road normal diagnostic " + oldFile); }
+                }
+
+                ExportCapturedRoadNormal(ruleId, "roadway", "_WorldspaceNormalMap",
+                    selectedRoadwayPath);
+                ExportCapturedRoadNormal(ruleId, "sidewalk", "_NormalMap",
+                    selectedSidewalkPath);
+
+                bool savedRoadEuNormal = false;
+                bool savedWorldspaceNormal = false;
+                foreach (Entity pieceEntity in sourcePieceEntities)
+                {
+                    if (!m_PrefabSystem.TryGetPrefab<NetPiecePrefab>(pieceEntity, out NetPiecePrefab piece) || piece == null)
+                        continue;
+                    foreach (SurfaceAsset material in piece.surfaceAssets ?? Array.Empty<SurfaceAsset>())
+                    {
+                        if (material == null || (savedRoadEuNormal && savedWorldspaceNormal)) continue;
+                        bool loaded = false;
+                        try
+                        {
+                            material.LoadProperties(useVT: false);
+                            loaded = true;
+                            if (material.textures == null) continue;
+
+                            if (!savedRoadEuNormal && material.textures.TryGetValue("_NormalMap", out TextureAsset roadEuNormal) &&
+                                roadEuNormal != null && roadEuNormal.name.StartsWith("RoadEU_Normal_", StringComparison.Ordinal))
+                            {
+                                savedRoadEuNormal = ExportRoadTextureDiagnostic(roadEuNormal, null,
+                                    roadEuPath, "normal", "RoadEU _NormalMap");
+                            }
+                            if (!savedWorldspaceNormal && material.textures.TryGetValue("_WorldspaceNormalMap", out TextureAsset worldspaceNormal) &&
+                                worldspaceNormal != null && worldspaceNormal.name.StartsWith("RoadEUWorldspace_Normal_", StringComparison.Ordinal))
+                            {
+                                savedWorldspaceNormal = ExportRoadTextureDiagnostic(worldspaceNormal, null,
+                                    worldspacePath, "normal", "RoadEU _WorldspaceNormalMap");
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            Mod.Log.Warn(exception, "Could not inspect original road normal maps on piece " + piece.name);
+                        }
+                        finally
+                        {
+                            if (loaded) material.UnloadProperties();
+                        }
+                    }
+                    if (savedRoadEuNormal && savedWorldspaceNormal) break;
+                }
+
+                if (!savedRoadEuNormal)
+                    Mod.Log.WarnFormat("Road normal diagnostic source not found: ruleId='{0}', source='RoadEU _NormalMap'", ruleId);
+                if (!savedWorldspaceNormal)
+                    Mod.Log.WarnFormat("Road normal diagnostic source not found: ruleId='{0}', source='RoadEU _WorldspaceNormalMap'", ruleId);
+                Mod.Log.InfoFormat("Road normal diagnostic export completed: ruleId='{0}', directory='{1}', roadwaySelected={2}, sidewalkSelected={3}, roadEu={4}, worldspace={5}",
+                    ruleId, directory,
+                    File.Exists(selectedRoadwayPath),
+                    File.Exists(selectedSidewalkPath),
+                    savedRoadEuNormal, savedWorldspaceNormal);
+            }
+            catch (Exception exception)
+            {
+                Mod.Log.Error(exception, "Could not export road normal diagnostics to " + directory);
+            }
+        }
+
+        private void ExportRoadColorDiagnostics(int ruleId, IEnumerable<Entity> sourcePieceEntities)
+        {
+            string userDataPath = Environment.GetEnvironmentVariable("CSII_USERDATAPATH");
+            if (string.IsNullOrWhiteSpace(userDataPath))
+                userDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "Colossal Order", "Cities Skylines II");
+            string directory = Path.Combine(userDataPath, "ModsData", "Replacement Solutions", "textures");
+            try
+            {
+                Directory.CreateDirectory(directory);
+                string prefix = "RoadColors_Rule_" + ruleId + "_";
+                string selectedRoadwayPath = Path.Combine(directory, prefix + "Selected_Roadway.png");
+                string selectedSidewalkPath = Path.Combine(directory, prefix + "Selected_Sidewalk.png");
+                string roadEuPath = Path.Combine(directory, prefix + "Original_RoadEU.png");
+                string worldspacePath = Path.Combine(directory, prefix + "Original_Worldspace.png");
+                foreach (string oldFile in new[] { selectedRoadwayPath, selectedSidewalkPath, roadEuPath, worldspacePath })
+                {
+                    if (!File.Exists(oldFile)) continue;
+                    try { File.Delete(oldFile); }
+                    catch (Exception exception) { Mod.Log.Warn(exception, "Could not remove stale road color diagnostic " + oldFile); }
+                }
+
+                ExportCapturedRoadTexture(ruleId, "roadway", "_WorldspaceAlbedo", selectedRoadwayPath, "color");
+                ExportCapturedRoadTexture(ruleId, "sidewalk", "_BaseColorMap", selectedSidewalkPath, "color");
+
+                bool savedRoadEuColor = false;
+                bool savedWorldspaceColor = false;
+                foreach (Entity pieceEntity in sourcePieceEntities)
+                {
+                    if (!m_PrefabSystem.TryGetPrefab<NetPiecePrefab>(pieceEntity, out NetPiecePrefab piece) || piece == null)
+                        continue;
+                    foreach (SurfaceAsset material in piece.surfaceAssets ?? Array.Empty<SurfaceAsset>())
+                    {
+                        if (material == null || (savedRoadEuColor && savedWorldspaceColor)) continue;
+                        bool loaded = false;
+                        try
+                        {
+                            material.LoadProperties(useVT: false);
+                            loaded = true;
+                            if (material.textures == null) continue;
+
+                            if (!savedRoadEuColor && material.textures.TryGetValue("_BaseColorMap", out TextureAsset roadEuColor) &&
+                                roadEuColor != null && roadEuColor.name.StartsWith("RoadEU_BaseColor_", StringComparison.Ordinal))
+                            {
+                                savedRoadEuColor = ExportRoadTextureDiagnostic(roadEuColor, null,
+                                    roadEuPath, "color", "RoadEU _BaseColorMap");
+                            }
+                            if (!savedWorldspaceColor && material.textures.TryGetValue("_WorldspaceAlbedo", out TextureAsset worldspaceColor) &&
+                                worldspaceColor != null && worldspaceColor.name.StartsWith("RoadEUWorldspace_BaseColor_", StringComparison.Ordinal))
+                            {
+                                savedWorldspaceColor = ExportRoadTextureDiagnostic(worldspaceColor, null,
+                                    worldspacePath, "color", "RoadEU _WorldspaceAlbedo");
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            Mod.Log.Warn(exception, "Could not inspect original road color maps on piece " + piece.name);
+                        }
+                        finally
+                        {
+                            if (loaded) material.UnloadProperties();
+                        }
+                    }
+                    if (savedRoadEuColor && savedWorldspaceColor) break;
+                }
+
+                if (!savedRoadEuColor)
+                    Mod.Log.WarnFormat("Road color diagnostic source not found: ruleId='{0}', source='RoadEU _BaseColorMap'", ruleId);
+                if (!savedWorldspaceColor)
+                    Mod.Log.WarnFormat("Road color diagnostic source not found: ruleId='{0}', source='RoadEU _WorldspaceAlbedo'", ruleId);
+                Mod.Log.InfoFormat("Road color diagnostic export completed: ruleId='{0}', directory='{1}', roadwaySelected={2}, sidewalkSelected={3}, roadEu={4}, worldspace={5}",
+                    ruleId, directory,
+                    File.Exists(selectedRoadwayPath),
+                    File.Exists(selectedSidewalkPath),
+                    savedRoadEuColor, savedWorldspaceColor);
+            }
+            catch (Exception exception)
+            {
+                Mod.Log.Error(exception, "Could not export road color diagnostics to " + directory);
+            }
+        }
+
+        private static void ExportCapturedRoadNormal(int ruleId, string region, string property, string path)
+        {
+            if (!RoadTextureSourceRegistry.TryGet(ruleId, region, property, out TextureAsset asset, out Texture texture))
+            {
+                Mod.Log.InfoFormat("Road normal diagnostic export skipped: no optional normal map was captured for ruleId='{0}', region='{1}', property='{2}'",
+                    ruleId, region, property);
+                return;
+            }
+            ExportRoadTextureDiagnostic(asset, texture, path, "normal", region + " " + property);
+        }
+
+        private static void ExportCapturedRoadTexture(int ruleId, string region, string property, string path, string kind)
+        {
+            if (!RoadTextureSourceRegistry.TryGet(ruleId, region, property, out TextureAsset asset, out Texture texture))
+            {
+                Mod.Log.InfoFormat("Road {0} diagnostic export skipped: no texture was captured for ruleId='{1}', region='{2}', property='{3}'",
+                    kind, ruleId, region, property);
+                return;
+            }
+            ExportRoadTextureDiagnostic(asset, texture, path, kind, region + " " + property);
+        }
+
+        private static bool ExportRoadTextureDiagnostic(TextureAsset asset, Texture texture, string path, string kind, string description)
+        {
+            bool loadedAsset = false;
+            Texture2D loadedTexture = null;
+            RenderTexture target = null;
+            Texture2D readback = null;
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                if (texture == null && asset != null)
+                {
+                    loadedAsset = true;
+                    loadedTexture = asset.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
+                    texture = loadedTexture;
+                }
+                if (texture == null) throw new InvalidOperationException("No texture or TextureAsset was available");
+
+                target = RenderTexture.GetTemporary(texture.width, texture.height, 0,
+                    RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+                Graphics.Blit(texture, target);
+                RenderTexture.active = target;
+                readback = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false, true);
+                readback.ReadPixels(new Rect(0, 0, texture.width, texture.height), 0, 0, false);
+                readback.Apply(false, false);
+                File.WriteAllBytes(path, ImageConversion.EncodeToPNG(readback));
+                Mod.Log.InfoFormat("Saved road {0} diagnostic: source='{1}', size={2}x{3}, path='{4}'",
+                    kind, description, texture.width, texture.height, path);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                Mod.Log.Error(exception, "Could not save road " + kind + " diagnostic " + description);
+                return false;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (target != null) RenderTexture.ReleaseTemporary(target);
+                if (readback != null) UnityEngine.Object.Destroy(readback);
+                if (loadedAsset)
+                {
+                    asset.Unload();
+                }
+            }
         }
 
         private void StartRoadReplacementInputWatch()
@@ -335,7 +607,8 @@ namespace AutomaticTextureReplacer
             m_WatchedRoadCompositions.Clear();
             using (NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp))
                 foreach (Entity road in roads)
-                    if (EntityManager.HasComponent<RoadReplacementState>(road))
+                    if (EntityManager.HasComponent<PrefabRef>(road) &&
+                        IsReplacementRoadPrefab(EntityManager.GetComponentData<PrefabRef>(road).m_Prefab))
                         m_WatchedRoadCompositions[road] = DescribeRoadPrefab(road);
             m_RoadReplacementWatchFrames = 600;
             Mod.Log.InfoFormat("Road replacement input watch started: frames=600, materials={0}, smallRoadInstances={1}",
@@ -397,31 +670,22 @@ namespace AutomaticTextureReplacer
         }
 
         private bool TryApplyToMatchingRoad(int ruleId, Entity road, HashSet<Entity> sourceRoads,
-            Dictionary<Entity, Entity> replacementRoads, ref int roadsScanned)
+            Dictionary<Entity, Entity> replacementRoads, Dictionary<Entity, List<LaneWearSnapshot>> laneSnapshots,
+            ref int roadsScanned)
         {
             if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road) ||
                 !EntityManager.HasComponent<Composition>(road)) return false;
 
             PrefabRef currentPrefabRef = EntityManager.GetComponentData<PrefabRef>(road);
             Entity sourceRoadPrefab = currentPrefabRef.m_Prefab;
-            if (EntityManager.HasComponent<RoadReplacementState>(road))
-                sourceRoadPrefab = EntityManager.GetComponentData<RoadReplacementState>(road).OriginalRoadPrefab;
             if (!sourceRoads.Contains(sourceRoadPrefab) || !replacementRoads.TryGetValue(sourceRoadPrefab, out Entity replacementRoadPrefab))
                 return false;
 
             roadsScanned++;
             if (currentPrefabRef.m_Prefab == replacementRoadPrefab) return false;
 
+            BeginRoadConditionTransfer(road, laneSnapshots);
             EntityManager.SetComponentData(road, new PrefabRef(replacementRoadPrefab));
-            var state = new RoadReplacementState
-            {
-                RuleId = ruleId,
-                OriginalRoadPrefab = sourceRoadPrefab,
-            };
-            if (EntityManager.HasComponent<RoadReplacementState>(road))
-                EntityManager.SetComponentData(road, state);
-            else
-                EntityManager.AddComponentData(road, state);
 
             // CompositionSelectSystem is the authoritative owner of road
             // Composition. Updated makes it select the composition belonging
@@ -656,8 +920,13 @@ namespace AutomaticTextureReplacer
             if (!changed)
                 return source;
 
+            string sourceName = source.name;
+            if (string.IsNullOrWhiteSpace(sourceName) && m_PrefabSystem.TryGetEntity(source, out Entity sourceEntity))
+                sourceName = m_PrefabSystem.GetPrefabName(sourceEntity);
+            if (string.IsNullOrWhiteSpace(sourceName))
+                sourceName = source.GetPrefabID().ToString();
             var clone = (NetGeometryPrefab)source.Clone(
-                source.name + " - Replacement Solutions Rule " + ruleId + " " + ShortHash(cacheKey));
+                sourceName + ReplacementRoadNameMarker + ShortHash(cacheKey));
             clone.m_Sections = replacementSections;
             if (!m_PrefabSystem.AddPrefab(clone))
             {
@@ -916,6 +1185,9 @@ namespace AutomaticTextureReplacer
                 source.LoadProperties(useVT: false);
                 loaded = true;
                 var textures = source.textures.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+                bool hasReplacementKeywords = TryGetReplacementNormalKeywords(ruleId, regionIds,
+                    out string[] replacementKeywords, out string keywordSource);
+                IEnumerable<string> effectiveKeywords = hasReplacementKeywords ? replacementKeywords : source.keywords;
                 int changedMaps = 0;
                 if (regionIds.Contains("roadway"))
                 {
@@ -927,7 +1199,8 @@ namespace AutomaticTextureReplacer
                             worldspaceProperty == "_WorldspaceNormalMap" ? "RoadEUWorldspace_Normal_" :
                             worldspaceProperty == "_WorldspaceMaskMap" ? "RoadEUWorldspace_MaskMap_" : null;
                         if (expectedPrefix != null && textures.TryGetValue(worldspaceProperty, out TextureAsset originalWorldspace) &&
-                            originalWorldspace != null && originalWorldspace.name.StartsWith(expectedPrefix, StringComparison.Ordinal))
+                            originalWorldspace != null && originalWorldspace.name.StartsWith(expectedPrefix, StringComparison.Ordinal) &&
+                            RoadTextureSourceRegistry.TryGet(ruleId, "roadway", worldspaceProperty, out _, out _))
                         {
                             TextureAsset replacement = GetOrCreateCapturedTexture(ruleId, "roadway", worldspaceProperty, layer);
                             if (replacement != null)
@@ -949,9 +1222,11 @@ namespace AutomaticTextureReplacer
                 if (cachedMaterial != null)
                 {
                     cachedMaterial.UpdateTextures(textures);
-                    cachedMaterial.UpdateKeywords(source.keywords);
-                    Mod.Log.InfoFormat("Road material clone refreshed: ruleId='{0}', source='{1}', clone='{2}', replacedMaps={3}",
-                        ruleId, source.name, cachedMaterial.name, changedMaps);
+                    cachedMaterial.UpdateKeywords(effectiveKeywords);
+                    Mod.Log.InfoFormat("Road material clone refreshed: ruleId='{0}', source='{1}', clone='{2}', replacedMaps={3}, keywordSource='{4}', keywords=[{5}]",
+                        ruleId, source.name, cachedMaterial.name, changedMaps,
+                        hasReplacementKeywords ? keywordSource : "road prefab material",
+                        string.Join(",", effectiveKeywords.OrderBy(keyword => keyword, StringComparer.Ordinal)));
                     return cachedMaterial;
                 }
                 if (changedMaps == 0) return source;
@@ -962,10 +1237,13 @@ namespace AutomaticTextureReplacer
                 if (clone == null) return null;
                 clone.CopyFrom(source);
                 clone.UpdateTextures(textures);
+                clone.UpdateKeywords(effectiveKeywords);
                 m_ReplacementMaterials[materialKey] = clone;
                 LogRoadMaterialComparison(source, clone);
-                Mod.Log.InfoFormat("Road material clone created: ruleId='{0}', source='{1}', clone='{2}', replacedMaps={3}",
-                    ruleId, source.name, clone.name, changedMaps);
+                Mod.Log.InfoFormat("Road material clone created: ruleId='{0}', source='{1}', clone='{2}', replacedMaps={3}, keywordSource='{4}', keywords=[{5}]",
+                    ruleId, source.name, clone.name, changedMaps,
+                    hasReplacementKeywords ? keywordSource : "road prefab material",
+                    string.Join(",", effectiveKeywords.OrderBy(keyword => keyword, StringComparer.Ordinal)));
                 return clone;
             }
             catch (Exception exception)
@@ -977,6 +1255,45 @@ namespace AutomaticTextureReplacer
             {
                 if (loaded) source.UnloadProperties();
             }
+        }
+
+        private static bool TryGetReplacementNormalKeywords(int ruleId, IReadOnlyCollection<string> regionIds,
+            out string[] keywords, out string sourceDescription)
+        {
+            var candidates = new List<(string Region, string[] Keywords)>();
+            foreach (string region in regionIds)
+            {
+                string property = region == "roadway" ? "_WorldspaceNormalMap" :
+                    region == "sidewalk" ? "_NormalMap" : null;
+                if (property == null || !RoadTextureSourceRegistry.TryGet(ruleId, region, property,
+                        out _, out _, out string[] capturedKeywords)) continue;
+                candidates.Add((region, capturedKeywords));
+            }
+
+            if (candidates.Count == 0)
+            {
+                keywords = Array.Empty<string>();
+                sourceDescription = "";
+                return false;
+            }
+
+            string[] first = candidates[0].Keywords;
+            bool allMatch = candidates.Skip(1).All(candidate =>
+                first.OrderBy(keyword => keyword, StringComparer.Ordinal)
+                    .SequenceEqual(candidate.Keywords.OrderBy(keyword => keyword, StringComparer.Ordinal), StringComparer.Ordinal));
+            if (!allMatch)
+            {
+                Mod.Log.WarnFormat("Road material keyword sources conflict: ruleId='{0}', regions=[{1}]; keeping road prefab keywords because this material slot serves both normal maps",
+                    ruleId, string.Join("; ", candidates.Select(candidate => candidate.Region + "=[" +
+                        string.Join(",", candidate.Keywords.OrderBy(keyword => keyword, StringComparer.Ordinal)) + "]")));
+                keywords = Array.Empty<string>();
+                sourceDescription = "conflict";
+                return false;
+            }
+
+            keywords = first;
+            sourceDescription = string.Join("+", candidates.Select(candidate => candidate.Region));
+            return true;
         }
 
         private void ReplaceStandardRoadMap(Dictionary<string, TextureAsset> textures, int ruleId,
@@ -1031,10 +1348,10 @@ namespace AutomaticTextureReplacer
                     ruleId, region, destinationProperty);
                 return null;
             }
-            if (sourceAsset != null && destinationProperty != "_WorldspaceNormalMap") return sourceAsset;
+            if (sourceAsset != null) return sourceAsset;
 
             string sourceId = sourceAsset != null ? sourceAsset.id.ToString() : sourceTexture != null ? sourceTexture.GetInstanceID().ToString() : "none";
-            string key = ruleId + "|" + region + "|" + destinationProperty + "|" + sourceId + "|hue=" + layer.NormalHueRotationDegrees;
+            string key = ruleId + "|" + region + "|" + destinationProperty + "|" + sourceId;
             if (m_RoadwaySourceTextures.TryGetValue(key, out TextureAsset cached)) return cached;
             bool loadedSourceAsset = false;
             if (sourceTexture == null && sourceAsset != null)
@@ -1062,13 +1379,6 @@ namespace AutomaticTextureReplacer
                 copy = new Texture2D(sourceTexture.width, sourceTexture.height, TextureFormat.RGBA32,
                     sourceTexture.mipmapCount > 1, !isSrgb);
                 copy.ReadPixels(new Rect(0, 0, sourceTexture.width, sourceTexture.height), 0, 0, false);
-                if (destinationProperty == "_WorldspaceNormalMap" && layer.NormalHueRotationDegrees != 0f)
-                {
-                    Color32[] pixels = copy.GetPixels32();
-                    for (int index = 0; index < pixels.Length; index++)
-                        pixels[index] = RoadNormalHueTransform.ShiftHue(pixels[index], layer.NormalHueRotationDegrees);
-                    copy.SetPixels32(pixels);
-                }
                 copy.wrapModeU = sourceTexture.wrapModeU;
                 copy.wrapModeV = sourceTexture.wrapModeV;
                 copy.filterMode = sourceTexture.filterMode;
@@ -1080,10 +1390,9 @@ namespace AutomaticTextureReplacer
                     copy, CreateRuntimeGuid("Texture/" + key));
                 if (registered == null) throw new InvalidOperationException("Could not register the captured roadway texture");
                 m_RoadwaySourceTextures[key] = registered;
-                Mod.Log.InfoFormat("Road texture registered from captured surface texture: ruleId='{0}', region='{1}', destination='{2}', sourceAsset='{3}', sourceTexture='{4}', size={5}x{6}, hueShift={7}",
+                Mod.Log.InfoFormat("Road texture registered from captured surface texture unchanged: ruleId='{0}', region='{1}', destination='{2}', sourceAsset='{3}', sourceTexture='{4}', size={5}x{6}",
                     ruleId, region, destinationProperty, sourceAsset != null ? sourceAsset.name : "<material texture>",
-                    sourceTexture.name, copy.width, copy.height,
-                    destinationProperty == "_WorldspaceNormalMap" ? layer.NormalHueRotationDegrees : 0f);
+                    sourceTexture.name, copy.width, copy.height);
                 copy = null;
                 return registered;
             }
@@ -1104,23 +1413,283 @@ namespace AutomaticTextureReplacer
         private void RevertAll()
         {
             int restored = 0;
+            Dictionary<string, List<Entity>> originalPrefabsByName = BuildOriginalRoadPrefabNameIndex();
             using (NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp))
             {
+                var roadsToRestore = new Dictionary<Entity, Entity>();
                 foreach (Entity road in roads)
                 {
-                    if (!EntityManager.Exists(road) || !EntityManager.HasComponent<RoadReplacementState>(road) ||
-                        !EntityManager.HasComponent<PrefabRef>(road)) continue;
-                    RoadReplacementState state = EntityManager.GetComponentData<RoadReplacementState>(road);
+                    if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road)) continue;
+                    Entity replacementPrefab = EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
+                    if (TryResolveOriginalRoadPrefab(replacementPrefab, originalPrefabsByName, out Entity originalPrefab))
+                        roadsToRestore.Add(road, originalPrefab);
+                }
+                Dictionary<Entity, List<LaneWearSnapshot>> laneSnapshots = CaptureLaneWearSnapshots(roadsToRestore.Keys);
+
+                foreach (KeyValuePair<Entity, Entity> target in roadsToRestore)
+                {
+                    Entity road = target.Key;
+                    Entity originalPrefab = target.Value;
+                    if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road)) continue;
                     Entity replacedPrefab = EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
-                    EntityManager.SetComponentData(road, new PrefabRef(state.OriginalRoadPrefab));
-                    EntityManager.RemoveComponent<RoadReplacementState>(road);
+                    BeginRoadConditionTransfer(road, laneSnapshots);
+                    EntityManager.SetComponentData(road, new PrefabRef(originalPrefab));
                     EnsureComponent<Updated>(road);
-                    Mod.Log.InfoFormat("Road PrefabRef restored: road={0}, replacementPrefab={1}, originalPrefab={2}; Updated added for CompositionSelectSystem",
-                        road, replacedPrefab, state.OriginalRoadPrefab);
+                    Mod.Log.InfoFormat("Road PrefabRef restored by prefab name: road={0}, replacementPrefab='{1}', originalPrefab='{2}'",
+                        road, m_PrefabSystem.GetPrefabName(replacedPrefab), m_PrefabSystem.GetPrefabName(originalPrefab));
                     restored++;
                 }
             }
-            Mod.Log.InfoFormat("Road Revert All completed: roadsRestored={0}; game pipeline will rebuild original Composition and batches", restored);
+            Mod.Log.InfoFormat("Road Revert All completed: roadsRestored={0}; source prefabs resolved by replacement prefab name", restored);
+        }
+
+        private Dictionary<string, List<Entity>> BuildOriginalRoadPrefabNameIndex()
+        {
+            var prefabsByName = new Dictionary<string, List<Entity>>(StringComparer.Ordinal);
+            using (NativeArray<Entity> prefabs = m_RoadPrefabQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity prefabEntity in prefabs)
+                {
+                    if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(prefabEntity, out NetGeometryPrefab prefab) || prefab == null)
+                        continue;
+                    string prefabName = m_PrefabSystem.GetPrefabName(prefabEntity);
+                    if (string.IsNullOrWhiteSpace(prefabName) || TryGetOriginalRoadPrefabName(prefabName, out _))
+                        continue;
+                    if (!prefabsByName.TryGetValue(prefabName, out List<Entity> sameName))
+                    {
+                        sameName = new List<Entity>();
+                        prefabsByName.Add(prefabName, sameName);
+                    }
+                    sameName.Add(prefabEntity);
+                }
+            }
+            return prefabsByName;
+        }
+
+        private bool TryResolveOriginalRoadPrefab(Entity replacementPrefabEntity,
+            Dictionary<string, List<Entity>> originalPrefabsByName, out Entity originalPrefabEntity)
+        {
+            originalPrefabEntity = Entity.Null;
+            if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(replacementPrefabEntity, out NetGeometryPrefab replacementPrefab) ||
+                replacementPrefab == null ||
+                !TryGetOriginalRoadPrefabName(m_PrefabSystem.GetPrefabName(replacementPrefabEntity), out string originalName))
+                return false;
+
+            if (!originalPrefabsByName.TryGetValue(originalName, out List<Entity> candidates))
+                return false;
+            if (candidates.Count == 1)
+            {
+                originalPrefabEntity = candidates[0];
+                return true;
+            }
+
+            int replacementSectionCount = replacementPrefab.m_Sections?.Length ?? 0;
+            List<Entity> matchingCandidates = candidates.Where(candidate =>
+            {
+                return m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(candidate, out NetGeometryPrefab prefab) && prefab != null &&
+                    (prefab.m_Sections?.Length ?? 0) == replacementSectionCount;
+            }).ToList();
+            if (matchingCandidates.Count == 1)
+            {
+                originalPrefabEntity = matchingCandidates[0];
+                return true;
+            }
+
+            Mod.Log.WarnFormat("Road revert skipped ambiguous source prefab name: replacement='{0}', sourceName='{1}', candidates={2}, matchingSections={3}",
+                m_PrefabSystem.GetPrefabName(replacementPrefabEntity), originalName, candidates.Count, matchingCandidates.Count);
+            return false;
+        }
+
+        private static bool TryGetOriginalRoadPrefabName(string replacementName, out string originalName)
+        {
+            originalName = null;
+            if (string.IsNullOrWhiteSpace(replacementName)) return false;
+
+            int markerIndex = replacementName.IndexOf(ReplacementRoadNameMarker, StringComparison.Ordinal);
+            string marker = ReplacementRoadNameMarker;
+            int legacyMarkerIndex = replacementName.IndexOf(LegacyReplacementRoadNameMarker, StringComparison.Ordinal);
+            if (markerIndex < 0 || (legacyMarkerIndex >= 0 && legacyMarkerIndex < markerIndex))
+            {
+                markerIndex = legacyMarkerIndex;
+                marker = LegacyReplacementRoadNameMarker;
+            }
+            if (markerIndex <= 0) return false;
+
+            string suffix = replacementName.Substring(markerIndex + marker.Length);
+            string[] suffixParts = suffix.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            bool validSuffix = marker == ReplacementRoadNameMarker
+                ? suffixParts.Length == 1 && IsShortHash(suffixParts[0])
+                : suffixParts.Length == 2 && int.TryParse(suffixParts[0], out _) && IsShortHash(suffixParts[1]);
+            if (!validSuffix) return false;
+
+            originalName = replacementName.Substring(0, markerIndex);
+            return !string.IsNullOrWhiteSpace(originalName);
+        }
+
+        private static bool IsShortHash(string value)
+        {
+            if (value == null || value.Length != 16) return false;
+            foreach (char character in value)
+                if (!Uri.IsHexDigit(character)) return false;
+            return true;
+        }
+
+        private bool IsReplacementRoadPrefab(Entity prefabEntity)
+        {
+            if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(prefabEntity, out NetGeometryPrefab prefab) || prefab == null)
+                return false;
+            return TryGetOriginalRoadPrefabName(m_PrefabSystem.GetPrefabName(prefabEntity), out _);
+        }
+
+        private Dictionary<Entity, List<LaneWearSnapshot>> CaptureLaneWearSnapshots(IEnumerable<Entity> roads)
+        {
+            var roadOwners = new HashSet<Entity>(roads);
+            var snapshots = new Dictionary<Entity, List<LaneWearSnapshot>>();
+            if (roadOwners.Count == 0) return snapshots;
+
+            using (NativeArray<Entity> lanes = m_LaneConditionQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity lane in lanes)
+                {
+                    Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
+                    if (!roadOwners.Contains(owner)) continue;
+                    if (!snapshots.TryGetValue(owner, out List<LaneWearSnapshot> ownerSnapshots))
+                    {
+                        ownerSnapshots = new List<LaneWearSnapshot>();
+                        snapshots.Add(owner, ownerSnapshots);
+                    }
+
+                    Curve curve = EntityManager.GetComponentData<Curve>(lane);
+                    ownerSnapshots.Add(new LaneWearSnapshot
+                    {
+                        Entity = lane,
+                        Midpoint = MathUtils.Position(curve.m_Bezier, 0.5f),
+                        Wear = EntityManager.GetComponentData<LaneCondition>(lane).m_Wear,
+                        IsParkingLane = EntityManager.HasComponent<Game.Net.ParkingLane>(lane),
+                    });
+                }
+            }
+
+            return snapshots;
+        }
+
+        private void BeginRoadConditionTransfer(Entity road, Dictionary<Entity, List<LaneWearSnapshot>> laneSnapshots)
+        {
+            // Keep the first pre-replacement state if another request arrives
+            // before the game's network pipeline has recreated this road's lanes.
+            if (m_PendingRoadConditionTransfers.ContainsKey(road)) return;
+
+            var transfer = new PendingRoadConditionTransfer();
+            if (EntityManager.HasComponent<NetCondition>(road))
+            {
+                transfer.NetCondition = EntityManager.GetComponentData<NetCondition>(road);
+                transfer.HasNetCondition = true;
+            }
+            if (laneSnapshots.TryGetValue(road, out List<LaneWearSnapshot> sourceLanes))
+                transfer.Lanes.AddRange(sourceLanes);
+
+            m_PendingRoadConditionTransfers.Add(road, transfer);
+            Mod.Log.InfoFormat("Road condition captured before prefab change: road={0}, hasNetCondition={1}, netWear={2}, laneConditions={3}, wornLanes={4}",
+                road, transfer.HasNetCondition,
+                transfer.HasNetCondition ? transfer.NetCondition.m_Wear.ToString() : "<none>",
+                transfer.Lanes.Count, transfer.Lanes.Count(lane => lane.Wear > 0.05f));
+        }
+
+        private void RestorePendingRoadConditions()
+        {
+            if (m_PendingRoadConditionTransfers.Count == 0) return;
+
+            var activeLanesByOwner = new Dictionary<Entity, List<LaneWearTarget>>();
+            using (NativeArray<Entity> lanes = m_LaneConditionQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity lane in lanes)
+                {
+                    Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
+                    if (!m_PendingRoadConditionTransfers.ContainsKey(owner)) continue;
+                    if (!activeLanesByOwner.TryGetValue(owner, out List<LaneWearTarget> ownerLanes))
+                    {
+                        ownerLanes = new List<LaneWearTarget>();
+                        activeLanesByOwner.Add(owner, ownerLanes);
+                    }
+
+                    Curve curve = EntityManager.GetComponentData<Curve>(lane);
+                    ownerLanes.Add(new LaneWearTarget
+                    {
+                        Entity = lane,
+                        Midpoint = MathUtils.Position(curve.m_Bezier, 0.5f),
+                        IsParkingLane = EntityManager.HasComponent<Game.Net.ParkingLane>(lane),
+                    });
+                }
+            }
+
+            foreach (KeyValuePair<Entity, PendingRoadConditionTransfer> entry in m_PendingRoadConditionTransfers.ToArray())
+            {
+                Entity road = entry.Key;
+                PendingRoadConditionTransfer transfer = entry.Value;
+                transfer.FramesWaiting++;
+                if (!EntityManager.Exists(road))
+                {
+                    Mod.Log.WarnFormat("Road condition transfer abandoned because road entity no longer exists: road={0}, sourceLanes={1}",
+                        road, transfer.Lanes.Count);
+                    m_PendingRoadConditionTransfers.Remove(road);
+                    continue;
+                }
+
+                // Created is removed before this system's next PrefabUpdate pass
+                // in this game pipeline. Let the road composition pipeline run
+                // for two frames, then use its live lane set.
+                if (transfer.FramesWaiting >= 2 &&
+                    activeLanesByOwner.TryGetValue(road, out List<LaneWearTarget> activeLanes) && activeLanes.Count > 0)
+                {
+                    int laneConditionsRestored = 0;
+                    int reusedLaneEntities = 0;
+                    if (transfer.Lanes.Count > 0)
+                    {
+                        foreach (LaneWearTarget target in activeLanes)
+                        {
+                            if (transfer.Lanes.Any(source => source.Entity == target.Entity)) reusedLaneEntities++;
+                            LaneWearSnapshot nearest = transfer.Lanes[0];
+                            float nearestDistance = float.MaxValue;
+                            foreach (LaneWearSnapshot source in transfer.Lanes)
+                            {
+                                float distance = math.distancesq(source.Midpoint, target.Midpoint) +
+                                    (source.IsParkingLane == target.IsParkingLane ? 0f : 100f);
+                                if (distance >= nearestDistance) continue;
+                                nearestDistance = distance;
+                                nearest = source;
+                            }
+
+                            LaneCondition condition = EntityManager.GetComponentData<LaneCondition>(target.Entity);
+                            condition.m_Wear = nearest.Wear;
+                            EntityManager.SetComponentData(target.Entity, condition);
+                            laneConditionsRestored++;
+                        }
+                    }
+
+                    bool netConditionRestored = false;
+                    if (transfer.HasNetCondition && EntityManager.Exists(road) && EntityManager.HasComponent<NetCondition>(road))
+                    {
+                        EntityManager.SetComponentData(road, transfer.NetCondition);
+                        netConditionRestored = true;
+                    }
+                    Mod.Log.InfoFormat("Road condition restored after lane rebuild: road={0}, sourceLanes={1}, activeLanes={2}, reusedLaneEntities={3}, laneConditionsRestored={4}, netConditionRestored={5}, netWear={6}",
+                        road, transfer.Lanes.Count, activeLanes.Count, reusedLaneEntities, laneConditionsRestored, netConditionRestored,
+                        netConditionRestored ? transfer.NetCondition.m_Wear.ToString() : "<unavailable>");
+                    m_PendingRoadConditionTransfers.Remove(road);
+                }
+                else if (transfer.FramesWaiting >= 120)
+                {
+                    bool netConditionRestored = false;
+                    if (transfer.HasNetCondition && EntityManager.Exists(road) && EntityManager.HasComponent<NetCondition>(road))
+                    {
+                        EntityManager.SetComponentData(road, transfer.NetCondition);
+                        netConditionRestored = true;
+                    }
+                    Mod.Log.WarnFormat("Road condition transfer timed out waiting for active rebuilt lanes: road={0}, sourceLanes={1}, netConditionRestored={2}; lane wear was not restored",
+                        road, transfer.Lanes.Count, netConditionRestored);
+                    m_PendingRoadConditionTransfers.Remove(road);
+                }
+            }
         }
 
         private void EnsureComponent<T>(Entity entity) where T : unmanaged, IComponentData
