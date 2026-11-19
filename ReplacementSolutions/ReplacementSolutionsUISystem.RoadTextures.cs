@@ -41,6 +41,7 @@ namespace AutomaticTextureReplacer
                     CancelRoadTextureGeneration(oldRule.id, removeState: true);
                     m_PendingRoadReplacementRules.Remove(oldRule.id);
                     DeleteGeneratedRoadTextures(oldRule.id);
+                    RoadReplacementSystem.QueueRemoveRule(oldRule.id);
                 }
             foreach (RoadTextureRule rule in newRules)
             {
