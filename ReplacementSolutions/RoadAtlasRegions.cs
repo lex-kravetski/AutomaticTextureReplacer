@@ -22,12 +22,17 @@ namespace AutomaticTextureReplacer
         public int Height { get; }
         public bool UsesFullTextureHeight { get; }
         public RoadAtlasScaleMode ScaleMode { get; }
+        public int BleedLeft { get; }
+        public int BleedRight { get; }
+        public int BleedTop { get; }
+        public int BleedBottom { get; }
         public string ColorTextureProperty { get; }
         public string NormalTextureProperty { get; }
         public string MaskTextureProperty { get; }
 
         public RoadAtlasRegion(string id, string name, int x, int y, int width, int height = 0,
             bool usesFullTextureHeight = false, RoadAtlasScaleMode scaleMode = RoadAtlasScaleMode.SurfacePrefab,
+            int bleedLeft = 0, int bleedRight = 0, int bleedTop = 0, int bleedBottom = 0,
             string colorTextureProperty = "_BaseColorMap", string normalTextureProperty = "_NormalMap",
             string maskTextureProperty = "_MaskMap")
         {
@@ -39,12 +44,18 @@ namespace AutomaticTextureReplacer
             Height = height;
             UsesFullTextureHeight = usesFullTextureHeight;
             ScaleMode = scaleMode;
+            BleedLeft = bleedLeft;
+            BleedRight = bleedRight;
+            BleedTop = bleedTop;
+            BleedBottom = bleedBottom;
             ColorTextureProperty = colorTextureProperty;
             NormalTextureProperty = normalTextureProperty;
             MaskTextureProperty = maskTextureProperty;
         }
 
         public int GetHeight(int textureHeight) => UsesFullTextureHeight ? textureHeight : Height;
+        public int AtlasLeft => X - BleedLeft;
+        public int AtlasRight => X + Width + BleedRight;
 
         public string GetDestinationProperty(string sourceProperty)
         {
@@ -68,6 +79,13 @@ namespace AutomaticTextureReplacer
         }
     }
 
+    internal sealed class RoadSurfaceMaterialParameters
+    {
+        public readonly Dictionary<string, float> Floats = new Dictionary<string, float>(StringComparer.Ordinal);
+        public readonly Dictionary<string, Vector4> Vectors = new Dictionary<string, Vector4>(StringComparer.Ordinal);
+        public readonly Dictionary<string, Color> Colors = new Dictionary<string, Color>(StringComparer.Ordinal);
+    }
+
     internal static class RoadAtlasRegions
     {
         public const int AtlasWidth = 2048;
@@ -80,9 +98,7 @@ namespace AutomaticTextureReplacer
         {
             new RoadAtlasTextureLayer("_BaseColorMap", "RoadEU_BaseColor_fcd6e988046753d4682cb5472360a801", true),
             new RoadAtlasTextureLayer("_NormalMap", "RoadEU_Normal_0f7d11c19a1d7dc4aba9ef85b90f7f8c", false),
-            // TEMP disabled while checking road and sidewalk color/normal routing.
-            // The generated mask was nearly black and previously produced fragmented shading.
-            // new RoadAtlasTextureLayer("_MaskMap", "RoadEU_MaskMap_2c3140860fed2b34da0146470995c6c6", false),
+            new RoadAtlasTextureLayer("_MaskMap", "RoadEU_MaskMap_2c3140860fed2b34da0146470995c6c6", false),
         };
 
         public static readonly IReadOnlyList<RoadAtlasRegion> RoadEu = new List<RoadAtlasRegion>
@@ -91,11 +107,14 @@ namespace AutomaticTextureReplacer
                 scaleMode: RoadAtlasScaleMode.FitRegionWidth,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap"),
-            new RoadAtlasRegion("inner-curb", "Inner curb", 546, 0, 89, usesFullTextureHeight: true),
-            new RoadAtlasRegion("sidewalk", "Sidewalk", 638, 0, 882, usesFullTextureHeight: true,
+            new RoadAtlasRegion("inner-curb", "Inner curb", 575, 0, 33, usesFullTextureHeight: true,
+                bleedLeft: 29, bleedRight: 27),
+            new RoadAtlasRegion("sidewalk", "Sidewalk", 635, 0, 884, usesFullTextureHeight: true,
                 scaleMode: RoadAtlasScaleMode.FitRegionWidth),
-            new RoadAtlasRegion("outer-curb", "Outer curb", 1520, 0, 96, usesFullTextureHeight: true),
-            new RoadAtlasRegion("median", "Median", 1616, 4, 207, 932),
+            new RoadAtlasRegion("outer-curb", "Outer curb", 1551, 0, 27, usesFullTextureHeight: true,
+                bleedLeft: 33, bleedRight: 38),
+            new RoadAtlasRegion("median", "Median", 1664, 63, 83, 448,
+                bleedLeft: 48, bleedRight: 76, bleedTop: 59, bleedBottom: 385),
         };
     }
 
@@ -104,6 +123,8 @@ namespace AutomaticTextureReplacer
         private static readonly object s_Lock = new object();
         private static readonly Dictionary<string, (TextureAsset Asset, Texture Texture, string[] Keywords)> s_Textures =
             new Dictionary<string, (TextureAsset, Texture, string[])>(System.StringComparer.Ordinal);
+        private static readonly Dictionary<string, RoadSurfaceMaterialParameters> s_MaterialParameters =
+            new Dictionary<string, RoadSurfaceMaterialParameters>(System.StringComparer.Ordinal);
 
         public static void ClearRule(int ruleId)
         {
@@ -114,7 +135,22 @@ namespace AutomaticTextureReplacer
                 foreach (string key in s_Textures.Keys)
                     if (key.StartsWith(prefix, System.StringComparison.Ordinal)) stale.Add(key);
                 foreach (string key in stale) s_Textures.Remove(key);
+                stale.Clear();
+                foreach (string key in s_MaterialParameters.Keys)
+                    if (key.StartsWith(prefix, System.StringComparison.Ordinal)) stale.Add(key);
+                foreach (string key in stale) s_MaterialParameters.Remove(key);
             }
+        }
+
+        public static void RegisterMaterialParameters(int ruleId, string regionId, RoadSurfaceMaterialParameters parameters)
+        {
+            if (parameters == null) return;
+            lock (s_Lock) s_MaterialParameters[ruleId + "|" + regionId] = parameters;
+        }
+
+        public static bool TryGetMaterialParameters(int ruleId, string regionId, out RoadSurfaceMaterialParameters parameters)
+        {
+            lock (s_Lock) return s_MaterialParameters.TryGetValue(ruleId + "|" + regionId, out parameters);
         }
 
         public static void Register(int ruleId, string regionId, string property, TextureAsset asset, Texture texture,

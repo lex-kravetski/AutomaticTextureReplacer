@@ -272,14 +272,81 @@ namespace AutomaticTextureReplacer
                     continue;
                 }
 
-                string colorProperty = region.Id == "roadway" ? "_WorldspaceAlbedo" : "_BaseColorMap";
-                string normalProperty = region.Id == "roadway" ? "_WorldspaceNormalMap" : "_NormalMap";
+                string colorProperty = region.GetDestinationProperty("_BaseColorMap");
+                string normalProperty = region.GetDestinationProperty("_NormalMap");
+                string maskProperty = region.GetDestinationProperty("_MaskMap");
+                Material replacementMaterial = replacementInfo.RenderedArea.m_Material != null
+                    ? replacementInfo.RenderedArea.m_Material
+                    : replacementInfo.RuntimeMaterial;
+                RoadTextureSourceRegistry.RegisterMaterialParameters(rule.id, region.Id,
+                    CaptureRoadSurfaceMaterialParameters(replacementInfo.RenderedArea, replacementMaterial));
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", colorProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", normalProperty);
+                CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", maskProperty);
             }
 
             /* Mod.Log.InfoFormat("Road texture inputs captured without atlas baking: ruleId='{0}', mappedRegions={1}",
                 rule.id, (rule.roadAreaReplacements ?? new Dictionary<string, string>()).Count) */;
+        }
+
+        private static RoadSurfaceMaterialParameters CaptureRoadSurfaceMaterialParameters(RenderedArea renderedArea,
+            Material material)
+        {
+            var parameters = new RoadSurfaceMaterialParameters();
+            parameters.Colors["_BaseColor"] = material != null && material.HasProperty(s_BaseColorProperty)
+                ? material.GetColor(s_BaseColorProperty) : renderedArea.m_BaseColor;
+            parameters.Floats["_Metallic"] = material != null && material.HasProperty(s_MetallicProperty)
+                ? material.GetFloat(s_MetallicProperty) : renderedArea.m_Metallic;
+            parameters.Floats["_Smoothness"] = material != null && material.HasProperty(s_SmoothnessProperty)
+                ? material.GetFloat(s_SmoothnessProperty) : renderedArea.m_Smoothness;
+            parameters.Floats["_NormalOpacity"] = material != null && material.HasProperty(s_NormalOpacityProperty)
+                ? material.GetFloat(s_NormalOpacityProperty) : renderedArea.m_NormalOpacity;
+            parameters.Floats["_MetallicOpacity"] = material != null && material.HasProperty(s_MetallicOpacityProperty)
+                ? material.GetFloat(s_MetallicOpacityProperty) : renderedArea.m_MetallicOpacity;
+            parameters.Floats["_NormalAlphaSource"] = material != null && material.HasProperty(s_NormalAlphaSourceProperty)
+                ? material.GetFloat(s_NormalAlphaSourceProperty) : renderedArea.m_NormalAlphaSource;
+            parameters.Floats["_MetallicAlphaSource"] = material != null && material.HasProperty(s_MetallicAlphaSourceProperty)
+                ? material.GetFloat(s_MetallicAlphaSourceProperty) : renderedArea.m_MetallicAlphaSource;
+            parameters.Floats["colossal_EdgeNormal"] = material != null && material.HasProperty(s_EdgeNormalProperty)
+                ? material.GetFloat(s_EdgeNormalProperty) : renderedArea.m_EdgeNormal;
+
+            Vector4 edgeFadeRange = new Vector4(renderedArea.m_EdgeFadeRange.x, renderedArea.m_EdgeFadeRange.y, 0f, 0f);
+            if (material != null && material.HasProperty(s_EdgeFadeRangeProperty))
+                edgeFadeRange = material.GetVector(s_EdgeFadeRangeProperty);
+            parameters.Vectors["colossal_EdgeFadeRange"] = edgeFadeRange;
+
+            Vector4 edgeNormalRange = new Vector4(renderedArea.m_EdgeNormalRange.x, renderedArea.m_EdgeNormalRange.y, 0f, 0f);
+            if (material != null && material.HasProperty(s_EdgeNormalRangeProperty))
+                edgeNormalRange = material.GetVector(s_EdgeNormalRangeProperty);
+            parameters.Vectors["colossal_EdgeNormalRange"] = edgeNormalRange;
+
+            Vector4 edgeNoise = new Vector4(renderedArea.m_EdgeNoise.x, renderedArea.m_EdgeNoise.y, 0f, 0f);
+            if (material != null && material.HasProperty(s_EdgeNoiseProperty))
+                edgeNoise = material.GetVector(s_EdgeNoiseProperty);
+            parameters.Vectors["colossal_EdgeNoise"] = edgeNoise;
+
+            CaptureOptionalMaterialColor(parameters, material, "_SpecColor");
+            CaptureOptionalMaterialColor(parameters, material, "_SpecularColor");
+            CaptureOptionalMaterialFloat(parameters, material, "_Specular");
+            CaptureOptionalMaterialFloat(parameters, material, "_IOR");
+            CaptureOptionalMaterialFloat(parameters, material, "_Reflectance");
+            return parameters;
+        }
+
+        private static void CaptureOptionalMaterialColor(RoadSurfaceMaterialParameters parameters, Material material,
+            string property)
+        {
+            int propertyId = Shader.PropertyToID(property);
+            if (material != null && material.HasProperty(propertyId))
+                parameters.Colors[property] = material.GetColor(propertyId);
+        }
+
+        private static void CaptureOptionalMaterialFloat(RoadSurfaceMaterialParameters parameters, Material material,
+            string property)
+        {
+            int propertyId = Shader.PropertyToID(property);
+            if (material != null && material.HasProperty(propertyId))
+                parameters.Floats[property] = material.GetFloat(propertyId);
         }
 
         private static void CaptureRoadSurfaceTexture(int ruleId, RoadAtlasRegion region, RoadSurfaceInfo replacement,
@@ -288,10 +355,10 @@ namespace AutomaticTextureReplacer
             if (!TryGetRenderedAreaTexture(replacement.RenderedArea, replacement.RuntimeMaterial,
                 sourceProperty, out TextureAsset asset, out Texture materialTexture))
             {
-                if (sourceProperty == "_NormalMap")
+                if (sourceProperty == "_NormalMap" || sourceProperty == "_MaskMap")
                     {
-                        /* Mod.Log.InfoFormat("Road replacement optional normal map is absent: ruleId='{0}', area='{1}', surface='{2}'; keeping the road's original normal map",
-                        ruleId, region.Name, replacement.Prefab.name) */;
+                        /* Mod.Log.InfoFormat("Road replacement optional map is absent: ruleId='{0}', area='{1}', surface='{2}', map='{3}'; keeping the road's original map",
+                        ruleId, region.Name, replacement.Prefab.name, sourceProperty) */;
                     }
                 else
                 {
