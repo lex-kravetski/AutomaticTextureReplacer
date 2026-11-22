@@ -66,6 +66,10 @@ namespace AutomaticTextureReplacer
             // updateSystem.UpdateAt<SmallRoadPrefabDumpSystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateBefore<SurfaceReplacementSystem, ToolOutputBarrier>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);
+            // TEMP road-wear experiment: reasserting Updated before CompositionSelectSystem
+            // and after LaneSystem did rebuild MeshBatch but did not restore tire marks.
+            // updateSystem.UpdateBefore<RoadWearRefreshSystem, CompositionSelectSystem>(SystemUpdatePhase.Modification3);
+            // updateSystem.UpdateAfter<RoadWearFinalizeSystem, ModificationBarrier4>(SystemUpdatePhase.Modification4);
             updateSystem.UpdateBefore<NewBuildingSurfaceReplacementSystem, GenerateAreasSystem>(SystemUpdatePhase.Modification1);
         }
 
