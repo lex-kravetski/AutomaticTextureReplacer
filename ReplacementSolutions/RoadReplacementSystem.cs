@@ -570,6 +570,11 @@ namespace AutomaticTextureReplacer
                 if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road) ||
                     !EntityManager.HasComponent<Composition>(road)) continue;
                 Entity currentRoadPrefab = EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
+                // Replace only roads that still use an original game prefab.
+                // Replacements are deliberately skipped here so Replace and
+                // Replace All remain idempotent until Revert All restores the
+                // original PrefabRef.
+                if (IsReplacementRoadPrefab(currentRoadPrefab)) continue;
                 Entity sourceRoadPrefab = currentRoadPrefab;
                 if (!sourceRoads.Contains(sourceRoadPrefab) &&
                     (!TryGetCachedOriginalRoadPrefab(currentRoadPrefab, out sourceRoadPrefab) ||
@@ -663,13 +668,12 @@ namespace AutomaticTextureReplacer
 
             int clearedCompositionCaches = ClearReplacementPrefabCompositionCaches(replacementRoads.Values);
 
-            // TEMP: generated colour/normal/mask maps are correct, but PNG
-            // readback and export are expensive on every Replace.  Keep the
-            // call here as a switchable diagnostic, disabled for normal runs.
-            // Stopwatch diagnosticExportTimer = Stopwatch.StartNew();
-            // ExportSidewalkAtlasDiagnostics(rule.id, cache);
-            // diagnosticExportTimer.Stop();
-            // timing.DiagnosticExportMilliseconds += diagnosticExportTimer.Elapsed.TotalMilliseconds;
+            // TEMP: save only the generated colour atlas for visual inspection.
+            // Disable this again after the current diagnostic run.
+            Stopwatch diagnosticExportTimer = Stopwatch.StartNew();
+            ExportSidewalkColorAtlasDiagnostic(rule.id, cache);
+            diagnosticExportTimer.Stop();
+            timing.DiagnosticExportMilliseconds += diagnosticExportTimer.Elapsed.TotalMilliseconds;
 
             /* Mod.Log.InfoFormat(
                 "Road pipeline stage 1/4: rule data resolved; sourcePrefabs={0}, replacementRoadPrefabs={1}, replacementPieces={2}, replacementLodPrefabs={3}, clonedMaterials={4}, cachedTextures={5}; road instances will receive PrefabRef changes and the game will rebuild Composition and batches",
@@ -997,6 +1001,29 @@ namespace AutomaticTextureReplacer
             catch (Exception)
             {
                 /* Mod.Log.Error(exception, "Could not export generated sidewalk atlas diagnostics to " + directory) */;
+            }
+        }
+
+        private void ExportSidewalkColorAtlasDiagnostic(int ruleId, RulePrefabCache cache)
+        {
+            string userDataPath = Environment.GetEnvironmentVariable("CSII_USERDATAPATH");
+            if (string.IsNullOrWhiteSpace(userDataPath))
+                userDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    "AppData", "LocalLow", "Colossal Order", "Cities Skylines II");
+            string directory = Path.Combine(userDataPath, "ModsData", "Replacement Solutions", "textures");
+            try
+            {
+                Directory.CreateDirectory(directory);
+                KeyValuePair<string, TextureAsset> generated = cache.CapturedTextures.FirstOrDefault(entry =>
+                    entry.Key.StartsWith("sidewalk|_BaseColorMap|", StringComparison.Ordinal));
+                if (generated.Value == null) return;
+                string path = Path.Combine(directory, "RoadSidewalkAtlas_Rule_" + ruleId + "_BaseColor.png");
+                ExportRoadTextureDiagnostic(generated.Value, null, path, "color",
+                    "generated sidewalk colour atlas _BaseColorMap");
+            }
+            catch (Exception)
+            {
+                /* Mod.Log.Error(exception, "Could not export generated sidewalk colour atlas diagnostics to " + directory) */;
             }
         }
 
@@ -1331,6 +1358,11 @@ namespace AutomaticTextureReplacer
                 !EntityManager.HasComponent<Composition>(road)) return false;
 
             PrefabRef currentPrefabRef = EntityManager.GetComponentData<PrefabRef>(road);
+            // Do not replace a road that already points at any of our
+            // replacement prefabs, even if a cached original prefab happens
+            // to match the current rule. RevertAll calls QueueRoadPrefabReplacement
+            // directly and therefore remains able to restore these roads.
+            if (IsReplacementRoadPrefab(currentPrefabRef.m_Prefab)) return false;
             Entity sourceRoadPrefab = currentPrefabRef.m_Prefab;
             if (!replacementRoads.TryGetValue(sourceRoadPrefab, out Entity replacementRoadPrefab))
                 return false;
@@ -2520,7 +2552,7 @@ namespace AutomaticTextureReplacer
                     // instead of sampling and interpolating every atlas pixel.
                     if (region.BleedLeft > 0)
                         DrawRoadAtlasQuad(left - region.BleedLeft, y, region.BleedLeft, height,
-                            u0, v0, stripWidth / (float)source.width, v1);
+                            stripWidth / (float)source.width, v0, u0, v1);
                     if (region.BleedRight > 0)
                         DrawRoadAtlasQuad(right, y, region.BleedRight, height,
                             u1, v0, (cropWidth - stripWidth) / (float)source.width, v1);
