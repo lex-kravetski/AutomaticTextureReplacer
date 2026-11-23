@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -14,26 +13,15 @@ using Game;
 using Game.Common;
 using Game.Net;
 using Game.Prefabs;
-using Game.Rendering;
 using Game.SceneFlow;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
-using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 
 namespace AutomaticTextureReplacer
 {
-    /// <summary>
-    /// Marks the original road edge while its replacement is travelling
-    /// through the game's temporary network pipeline. The marker is removed
-    /// immediately after ApplyNetSystem commits the generated edge.
-    /// </summary>
-    public struct RoadReplacementPending : IComponentData
-    {
-    }
-
     /// <summary>
     /// Applies road texture rules by assigning mod-owned replacement road prefabs
     /// to existing road instances. The game then builds Composition and batches
@@ -83,8 +71,6 @@ namespace AutomaticTextureReplacer
             public double PrefabUpdateWaitMilliseconds;
             public double AssetDatabaseWaitMilliseconds;
             public double PrefabValidationMilliseconds;
-            // Kept in the timing record while PNG diagnostics are temporarily disabled.
-            public double DiagnosticExportMilliseconds = 0d;
             public double RoadPrefabReplacementMilliseconds;
             public int DeferredPasses;
             public int RoadInstancesScanned;
@@ -100,47 +86,6 @@ namespace AutomaticTextureReplacer
             {
                 Origin = origin ?? "unknown";
             }
-        }
-
-        private struct RoadWearStats
-        {
-            public int LaneCount;
-            public int LanesWithWear;
-            public float TotalWear;
-            public float MaximumWear;
-
-            public void Add(float wear)
-            {
-                LaneCount++;
-                if (wear > 0f) LanesWithWear++;
-                TotalWear += wear;
-                MaximumWear = math.max(MaximumWear, wear);
-            }
-        }
-
-        private sealed class PendingRoadWearRefresh
-        {
-            public int MaterialCountWhenQueued;
-            public bool BatchRebuildRequested;
-            public int RebuiltLaneCount;
-            public readonly HashSet<Entity> LaneOwners = new HashSet<Entity>();
-            public readonly Dictionary<Entity, Dictionary<Lane, LaneCondition>> LaneConditionsByOwner =
-                new Dictionary<Entity, Dictionary<Lane, LaneCondition>>();
-            public readonly Dictionary<Entity, List<LaneWearSnapshot>> LaneSnapshotsByOwner =
-                new Dictionary<Entity, List<LaneWearSnapshot>>();
-            public bool HasNetCondition;
-            public NetCondition NetCondition;
-            public bool HasBeforeSnapshot;
-            public RoadWearStats Before;
-        }
-
-        private sealed class LaneWearSnapshot
-        {
-            public Lane Lane;
-            public Curve Curve;
-            public Entity Prefab;
-            public LaneCondition Condition;
-            public bool Used;
         }
 
         private sealed class RulePrefabCache
@@ -173,33 +118,18 @@ namespace AutomaticTextureReplacer
 
         private readonly Dictionary<int, RulePrefabCache> m_ReplacementCachesByRule = new Dictionary<int, RulePrefabCache>();
         private readonly List<RulePrefabCache> m_RetiredReplacementCaches = new List<RulePrefabCache>();
-        private bool m_SmallRoadReplacementTreeLogged;
+        private bool m_RuntimePrefabsNeedStabilizationPass;
         private bool m_RuntimePrefabsPendingUpdate;
-        private int m_RoadReplacementWatchFrames;
-        private readonly Dictionary<string, string> m_WatchedMaterialStates = new Dictionary<string, string>(StringComparer.Ordinal);
-        private readonly Dictionary<Entity, string> m_WatchedRoadCompositions = new Dictionary<Entity, string>();
-        private readonly Dictionary<Entity, PendingRoadWearRefresh> m_PendingRoadWearBatchRefreshes = new Dictionary<Entity, PendingRoadWearRefresh>();
-        private readonly Dictionary<Entity, string> m_WatchedLaneStates = new Dictionary<Entity, string>();
-        private readonly Dictionary<int, string> m_WatchedRoadBatchMaterials = new Dictionary<int, string>();
+        private bool m_NetworkApplyRequested;
+        private readonly HashSet<Entity> m_PendingDefinitionUpdates = new HashSet<Entity>();
         private bool m_RoadBuilderWarmupCompleted;
-        private int m_RoadWearPipelineWatchFrames;
-        private int m_RoadWearPipelineWatchPoll;
-        private RoadWearStats m_WatchedLaneWearSummary;
-        private int m_RoadBatchMaterialWatchFrames;
-        private int m_RoadBatchMaterialWatchPoll;
-        private int m_WatchedRoadBatchMaterialCount;
         private EntityQuery m_RoadPrefabQuery;
         private EntityQuery m_RoadInstanceQuery;
         private EntityQuery m_NewRoadInstanceQuery;
-        private EntityQuery m_LaneConditionQuery;
-        private EntityQuery m_RoadRenderLaneQuery;
         private EntityQuery m_NetCompositionPieceQuery;
         private const string ReplacementRoadNameMarker = " (replacement) ";
         private const string LegacyReplacementRoadNameMarker = " - Replacement Solutions Rule ";
         private PrefabSystem m_PrefabSystem;
-        private BatchDataSystem m_BatchDataSystem;
-        private ManagedBatchSystem m_ManagedBatchSystem;
-        private PreCullingSystem m_PreCullingSystem;
 
         public static void QueueReplacement(string ruleId, string rulesJson)
         {
@@ -236,13 +166,17 @@ namespace AutomaticTextureReplacer
                 s_Requests.Enqueue(new Request { RemoveRule = true, RuleId = ruleId.ToString() });
         }
 
+        internal bool HasPendingNetworkApply => m_NetworkApplyRequested;
+
+        internal void CompleteNetworkApply()
+        {
+            m_NetworkApplyRequested = false;
+        }
+
         protected override void OnCreate()
         {
             base.OnCreate();
             m_PrefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
-            m_BatchDataSystem = World.GetOrCreateSystemManaged<BatchDataSystem>();
-            m_ManagedBatchSystem = World.GetOrCreateSystemManaged<ManagedBatchSystem>();
-            m_PreCullingSystem = World.GetOrCreateSystemManaged<PreCullingSystem>();
             m_RoadPrefabQuery = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<PrefabData>(), ComponentType.ReadOnly<NetGeometryData>() },
@@ -258,28 +192,6 @@ namespace AutomaticTextureReplacer
                 All = new[] { ComponentType.ReadOnly<PrefabRef>(), ComponentType.ReadWrite<Composition>(), ComponentType.ReadOnly<Created>() },
                 None = new[] { ComponentType.ReadOnly<PrefabData>(), ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
             });
-            m_LaneConditionQuery = GetEntityQuery(new EntityQueryDesc
-            {
-                All = new[] { ComponentType.ReadOnly<LaneCondition>(), ComponentType.ReadOnly<Owner>() },
-                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
-            });
-            // CarLane is the renderer layer that contains the tire-mark
-            // material. It is not equivalent to LaneCondition: a lane can be
-            // visible while having no simulated deterioration component.
-            m_RoadRenderLaneQuery = GetEntityQuery(new EntityQueryDesc
-            {
-                // Tire-mark batches can belong to generated node/transition
-                // lanes whose lane-kind tag is not one of the three ordinary
-                // road tags. Lane is the common renderer identity here.
-                All = new[]
-                {
-                    ComponentType.ReadOnly<Owner>(),
-                    ComponentType.ReadOnly<Curve>(),
-                    ComponentType.ReadOnly<PrefabRef>(),
-                    ComponentType.ReadOnly<Lane>(),
-                },
-                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
-            });
             m_NetCompositionPieceQuery = GetEntityQuery(ComponentType.ReadOnly<NetCompositionPiece>());
         }
 
@@ -290,22 +202,27 @@ namespace AutomaticTextureReplacer
             if (GameManager.instance != null && GameManager.instance.isGameLoading)
                 return;
 
-            // Runtime prefab additions made in the previous PrefabUpdate pass
-            // have now been processed by the normal PrefabUpdate phase.
+            // Runtime prefab creation must happen before PrefabInitializeSystem.
+            // Leave the next pass empty so PrefabInitializeSystem can finish the
+            // complete prefab tree before any road definition is created.
+            if (m_RuntimePrefabsNeedStabilizationPass)
+            {
+                m_RuntimePrefabsNeedStabilizationPass = false;
+                return;
+            }
+
+            // ApplyNetSystem has not finished transferring the replacement
+            // definitions yet. Do not scan the still-original PrefabRefs and
+            // enqueue the same roads a second time before that commit lands.
+            // Requests remain in the static queue for the next clean pass.
+            if (m_NetworkApplyRequested)
+                return;
+
+            // The empty pass above allowed PrefabInitializeSystem to process
+            // all runtime prefab additions. Only this following cached-rule
+            // pass may create network definitions.
             m_RuntimePrefabsPendingUpdate = false;
 
-            // The second half of the road-wear refresh is deliberately not
-            // executed here. PrefabUpdate precedes PreCulling and the native
-            // lane-batch rebuild. RoadWearBatchUploadSystem completes it after
-            // BatchInstanceSystem.Groups and before BatchDataSystem.
-            // TEMP diagnostics disabled: this used to load/unload every cloned
-            // material on every frame for 600 frames, although all resulting
-            // log messages are intentionally suppressed.
-            // MonitorRoadReplacementInputs();
-            // TEMP road-wear experiment: lane/mesh-batch monitoring confirmed that
-            // tire-mark recovery can occur without a change in either structure.
-            // MonitorRoadWearLanePipeline();
-            MonitorRoadBatchMaterials();
             Request[] requests;
             lock (s_RequestLock)
             {
@@ -329,6 +246,17 @@ namespace AutomaticTextureReplacer
             if (Mod.Settings?.AlsoNewRoads == true)
                 ApplyRulesToNewRoads(Mod.Settings.RoadRulesJson);
 
+            // Publish all network-definition update signals only after every
+            // replacement definition from this PrefabUpdate pass has been
+            // assembled and the pass did not create any new runtime prefab.
+            // If another rule was still building its prefab tree, keep even
+            // already-created definitions pending until the next clean pass.
+            // This prevents one rule from starting composition/batch work while
+            // another rule is still registering the prefab set it needs.
+            if (!m_RuntimePrefabsPendingUpdate)
+                DispatchPendingDefinitionUpdates();
+            else
+                m_RuntimePrefabsNeedStabilizationPass = true;
             CollectRetiredReplacementPrefabs();
         }
 
@@ -618,8 +546,6 @@ namespace AutomaticTextureReplacer
                 CompleteReplacementTiming(rule.id, timing, 0);
                 return;
             }
-            // DumpSmallRoadReplacementTree(replacementPieces);
-
             Stopwatch roadPrefabCreationTimer = Stopwatch.StartNew();
             Dictionary<Entity, Entity> replacementRoads = BuildReplacementRoadPrefabs(rule, sourceRoadsInUse, cache, replacementPieces, timing);
             roadPrefabCreationTimer.Stop();
@@ -634,6 +560,21 @@ namespace AutomaticTextureReplacer
                     rule.id) */;
                 return;
             }
+
+            // No road definitions are created in the prefab-building phase.
+            // This is the only path that is allowed to start a road update,
+            // and it is reached only after every required prefab is already
+            // present in the rule cache.
+            ApplyCachedRule(rule, onlyRoads, sourceRoadByCurrentPrefab, replacementRoads, timing);
+        }
+
+        private void ApplyCachedRule(
+            RoadTextureRule rule,
+            HashSet<Entity> onlyRoads,
+            Dictionary<Entity, Entity> sourceRoadByCurrentPrefab,
+            Dictionary<Entity, Entity> replacementRoads,
+            ReplacementTiming timing)
+        {
             if (replacementRoads.Count == 0)
             {
                 /* Mod.Log.WarnFormat("Road rule produced no replacement road prefabs: ruleId='{0}'", rule.id) */;
@@ -668,18 +609,6 @@ namespace AutomaticTextureReplacer
 
             int clearedCompositionCaches = ClearReplacementPrefabCompositionCaches(replacementRoads.Values);
 
-            // TEMP: save only the generated colour atlas for visual inspection.
-            // Disable this again after the current diagnostic run.
-            Stopwatch diagnosticExportTimer = Stopwatch.StartNew();
-            ExportSidewalkColorAtlasDiagnostic(rule.id, cache);
-            diagnosticExportTimer.Stop();
-            timing.DiagnosticExportMilliseconds += diagnosticExportTimer.Elapsed.TotalMilliseconds;
-
-            /* Mod.Log.InfoFormat(
-                "Road pipeline stage 1/4: rule data resolved; sourcePrefabs={0}, replacementRoadPrefabs={1}, replacementPieces={2}, replacementLodPrefabs={3}, clonedMaterials={4}, cachedTextures={5}; road instances will receive PrefabRef changes and the game will rebuild Composition and batches",
-                sourceRoads.Count, replacementRoads.Count, replacementPieces.Count, m_ReplacementLodPrefabs.Count,
-                m_ReplacementMaterials.Count, m_RoadwaySourceTextures.Count) */;
-
             int roadsChanged = 0;
             var roadsToUpdate = new List<Entity>();
             Stopwatch roadPrefabReplacementTimer = Stopwatch.StartNew();
@@ -713,16 +642,6 @@ namespace AutomaticTextureReplacer
             Mod.Log.InfoFormat("Road replacement definitions queued: roadsChanged={0}, definitions={1}, compositionCachesCleared={2}",
                 roadsChanged, roadsToUpdate.Count, clearedCompositionCaches);
             CompleteReplacementTiming(rule.id, timing, roadsChanged);
-            // TEMP diagnostics disabled: material/composition input watching is
-            // not part of the replacement operation and adds a post-pass hot
-            // path without producing visible output.
-            // StartRoadReplacementInputWatch();
-            // TEMP road-wear experiment; retained for the next low-level lane test.
-            // StartRoadWearLanePipelineWatch();
-            // TEMP batch-material watcher established that replacement creates
-            // its Unity materials after the ECS composition pass.  Keep it
-            // disabled so ordinary Replace runs stay readable.
-            // StartRoadBatchMaterialWatch();
         }
 
         private static void CompleteReplacementTiming(int ruleId, ReplacementTiming timing, int roadsChanged)
@@ -732,11 +651,11 @@ namespace AutomaticTextureReplacer
             double totalMilliseconds = timing.Total.Elapsed.TotalMilliseconds;
             double measuredMilliseconds = timing.RequestQueueWaitMilliseconds + timing.RuleParseMilliseconds +
                 timing.SourcePrefabResolveMilliseconds + timing.RoadDiscoveryMilliseconds + timing.PrefabCreationMilliseconds +
-                timing.PrefabValidationMilliseconds + timing.DiagnosticExportMilliseconds + timing.RoadPrefabReplacementMilliseconds +
+                timing.PrefabValidationMilliseconds + timing.RoadPrefabReplacementMilliseconds +
                 timing.PrefabCloneMilliseconds + timing.PrefabRegistrationMilliseconds;
             double otherMilliseconds = Math.Max(0d, totalMilliseconds - measuredMilliseconds);
             Mod.Log.InfoFormat(
-                "Road replacement timing: ruleId={0}, origin='{1}', roadsChanged={2}, roadInstancesScanned={3}, sourceRoadTypes={4}, prefabsCreated={5}, piecePrefabs={6}, lodPrefabs={7}, sectionPrefabs={8}, roadPrefabs={9}, prefabCloneMs={10:F1}, prefabAddMs={11:F1}, queueWaitMs={12:F1}, prefabUpdateWaitMs={13:F1}, assetDatabaseWaitMs={14:F1}, ruleParseMs={15:F1}, sourcePrefabResolveMs={16:F1}, roadDiscoveryMs={17:F1}, prefabCreationMs={18:F1}, piecePrefabCreationMs={19:F1}, roadPrefabCreationMs={20:F1}, prefabValidationMs={21:F1}, diagnosticExportMs={22:F1}, roadPrefabReplacementMs={23:F1}, otherMs={24:F1}, totalElapsedMs={25:F1}, deferredPasses={26}",
+                "Road replacement timing: ruleId={0}, origin='{1}', roadsChanged={2}, roadInstancesScanned={3}, sourceRoadTypes={4}, prefabsCreated={5}, piecePrefabs={6}, lodPrefabs={7}, sectionPrefabs={8}, roadPrefabs={9}, prefabCloneMs={10:F1}, prefabAddMs={11:F1}, queueWaitMs={12:F1}, prefabUpdateWaitMs={13:F1}, assetDatabaseWaitMs={14:F1}, ruleParseMs={15:F1}, sourcePrefabResolveMs={16:F1}, roadDiscoveryMs={17:F1}, prefabCreationMs={18:F1}, piecePrefabCreationMs={19:F1}, roadPrefabCreationMs={20:F1}, prefabValidationMs={21:F1}, roadPrefabReplacementMs={22:F1}, otherMs={23:F1}, totalElapsedMs={24:F1}, deferredPasses={25}",
                 ruleId, timing.Origin, roadsChanged, timing.RoadInstancesScanned, timing.SourceRoadTypes,
                 timing.PrefabsCreated, timing.PiecePrefabsCreated, timing.LodPrefabsCreated,
                 timing.SectionPrefabsCreated, timing.RoadPrefabsCreated, timing.PrefabCloneMilliseconds,
@@ -745,8 +664,8 @@ namespace AutomaticTextureReplacer
                 timing.RuleParseMilliseconds, timing.SourcePrefabResolveMilliseconds,
                 timing.RoadDiscoveryMilliseconds, timing.PrefabCreationMilliseconds,
                 timing.PiecePrefabCreationMilliseconds, timing.RoadPrefabCreationMilliseconds,
-                timing.PrefabValidationMilliseconds, timing.DiagnosticExportMilliseconds,
-                timing.RoadPrefabReplacementMilliseconds, otherMilliseconds, totalMilliseconds,
+                timing.PrefabValidationMilliseconds, timing.RoadPrefabReplacementMilliseconds,
+                otherMilliseconds, totalMilliseconds,
                 timing.DeferredPasses);
 
             if (timing.CloneSamples.Count > 0)
@@ -973,385 +892,6 @@ namespace AutomaticTextureReplacer
             return false;
         }
 
-        private void ExportSidewalkAtlasDiagnostics(int ruleId, RulePrefabCache cache)
-        {
-            string userDataPath = Environment.GetEnvironmentVariable("CSII_USERDATAPATH");
-            if (string.IsNullOrWhiteSpace(userDataPath))
-                userDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    "AppData", "LocalLow", "Colossal Order", "Cities Skylines II");
-            string directory = Path.Combine(userDataPath, "ModsData", "Replacement Solutions", "textures");
-            try
-            {
-                Directory.CreateDirectory(directory);
-                foreach (var map in new[]
-                {
-                    (Property: "_BaseColorMap", Suffix: "BaseColor", Kind: "color"),
-                    (Property: "_NormalMap", Suffix: "Normal", Kind: "normal"),
-                    (Property: "_MaskMap", Suffix: "Mask", Kind: "mask"),
-                })
-                {
-                    KeyValuePair<string, TextureAsset> generated = cache.CapturedTextures.FirstOrDefault(entry =>
-                        entry.Key.StartsWith("sidewalk|" + map.Property + "|", StringComparison.Ordinal));
-                    if (generated.Value == null) continue;
-                    string path = Path.Combine(directory, "RoadSidewalkAtlas_Rule_" + ruleId + "_" + map.Suffix + ".png");
-                    ExportRoadTextureDiagnostic(generated.Value, null, path, map.Kind,
-                        "generated sidewalk atlas " + map.Property);
-                }
-            }
-            catch (Exception)
-            {
-                /* Mod.Log.Error(exception, "Could not export generated sidewalk atlas diagnostics to " + directory) */;
-            }
-        }
-
-        private void ExportSidewalkColorAtlasDiagnostic(int ruleId, RulePrefabCache cache)
-        {
-            string userDataPath = Environment.GetEnvironmentVariable("CSII_USERDATAPATH");
-            if (string.IsNullOrWhiteSpace(userDataPath))
-                userDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                    "AppData", "LocalLow", "Colossal Order", "Cities Skylines II");
-            string directory = Path.Combine(userDataPath, "ModsData", "Replacement Solutions", "textures");
-            try
-            {
-                Directory.CreateDirectory(directory);
-                KeyValuePair<string, TextureAsset> generated = cache.CapturedTextures.FirstOrDefault(entry =>
-                    entry.Key.StartsWith("sidewalk|_BaseColorMap|", StringComparison.Ordinal));
-                if (generated.Value == null) return;
-                string path = Path.Combine(directory, "RoadSidewalkAtlas_Rule_" + ruleId + "_BaseColor.png");
-                ExportRoadTextureDiagnostic(generated.Value, null, path, "color",
-                    "generated sidewalk colour atlas _BaseColorMap");
-            }
-            catch (Exception)
-            {
-                /* Mod.Log.Error(exception, "Could not export generated sidewalk colour atlas diagnostics to " + directory) */;
-            }
-        }
-
-        private static bool ExportRoadTextureDiagnostic(TextureAsset asset, Texture texture, string path, string kind, string description)
-        {
-            bool loadedAsset = false;
-            Texture2D loadedTexture = null;
-            RenderTexture target = null;
-            Texture2D readback = null;
-            RenderTexture previous = RenderTexture.active;
-            try
-            {
-                if (texture == null && asset != null)
-                {
-                    loadedAsset = true;
-                    loadedTexture = asset.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
-                    texture = loadedTexture;
-                }
-                if (texture == null) throw new InvalidOperationException("No texture or TextureAsset was available");
-
-                target = RenderTexture.GetTemporary(texture.width, texture.height, 0,
-                    RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-                Graphics.Blit(texture, target);
-                RenderTexture.active = target;
-                readback = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false, true);
-                readback.ReadPixels(new Rect(0, 0, texture.width, texture.height), 0, 0, false);
-                readback.Apply(false, false);
-                File.WriteAllBytes(path, ImageConversion.EncodeToPNG(readback));
-                /* Mod.Log.InfoFormat("Saved road {0} diagnostic: source='{1}', size={2}x{3}, path='{4}'",
-                    kind, description, texture.width, texture.height, path) */;
-                return true;
-            }
-            catch (Exception)
-            {
-                /* Mod.Log.Error(exception, "Could not save road " + kind + " diagnostic " + description) */;
-                return false;
-            }
-            finally
-            {
-                RenderTexture.active = previous;
-                if (target != null) RenderTexture.ReleaseTemporary(target);
-                if (readback != null) UnityEngine.Object.Destroy(readback);
-                if (loadedAsset)
-                {
-                    asset.Unload();
-                }
-            }
-        }
-
-        private void StartRoadReplacementInputWatch()
-        {
-            m_WatchedMaterialStates.Clear();
-            foreach (KeyValuePair<string, SurfaceAsset> entry in m_ReplacementCachesByRule.Values
-                         .SelectMany(cache => cache.Materials))
-                m_WatchedMaterialStates[entry.Key] = DescribeMaterialState(entry.Value);
-            m_WatchedRoadCompositions.Clear();
-            using (NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp))
-                foreach (Entity road in roads)
-                    if (EntityManager.HasComponent<PrefabRef>(road) &&
-                        IsReplacementRoadPrefab(EntityManager.GetComponentData<PrefabRef>(road).m_Prefab))
-                        m_WatchedRoadCompositions[road] = DescribeRoadPrefab(road);
-            m_RoadReplacementWatchFrames = 600;
-            /* Mod.Log.InfoFormat("Road replacement input watch started: frames=600, materials={0}, smallRoadInstances={1}",
-                m_WatchedMaterialStates.Count, m_WatchedRoadCompositions.Count) */;
-        }
-
-        private void MonitorRoadReplacementInputs()
-        {
-            if (m_RoadReplacementWatchFrames <= 0) return;
-            m_RoadReplacementWatchFrames--;
-            foreach (KeyValuePair<string, SurfaceAsset> entry in m_ReplacementCachesByRule.Values
-                         .SelectMany(cache => cache.Materials).ToArray())
-            {
-                string current = DescribeMaterialState(entry.Value);
-                if (!m_WatchedMaterialStates.TryGetValue(entry.Key, out string previous))
-                {
-                    m_WatchedMaterialStates[entry.Key] = current;
-                    continue;
-                }
-                if (string.Equals(previous, current, StringComparison.Ordinal)) continue;
-                /* Mod.Log.WarnFormat("Road replacement input changed after Apply: kind=material, framesRemaining={0}, key='{1}'\n  before: {2}\n  after:  {3}",
-                    m_RoadReplacementWatchFrames, entry.Key, previous, current) */;
-                m_WatchedMaterialStates[entry.Key] = current;
-            }
-            foreach (Entity road in m_WatchedRoadCompositions.Keys.ToArray())
-            {
-                if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road)) continue;
-                string current = DescribeRoadPrefab(road);
-                string previous = m_WatchedRoadCompositions[road];
-                if (string.Equals(previous, current, StringComparison.Ordinal)) continue;
-                /* Mod.Log.WarnFormat("Road replacement input changed after Apply: kind=road PrefabRef, framesRemaining={0}, road={1}, before='{2}', after='{3}'",
-                    m_RoadReplacementWatchFrames, road, previous, current) */;
-                m_WatchedRoadCompositions[road] = current;
-            }
-            if (m_RoadReplacementWatchFrames == 0)
-                {
-                    /* Mod.Log.Info("Road replacement input watch completed: no further input-state changes will be recorded") */;
-                }
-        }
-
-        private void StartRoadWearLanePipelineWatch()
-        {
-            m_WatchedLaneStates.Clear();
-            m_WatchedLaneWearSummary = CaptureWornLaneRenderStates(m_WatchedLaneStates);
-            m_RoadWearPipelineWatchFrames = 3600;
-            m_RoadWearPipelineWatchPoll = 0;
-            Mod.Log.InfoFormat("Road wear lane pipeline watch started: frames=3600, lanes={0}, lanesWithWear={1}; add and remove a connected road to capture lane/batch changes",
-                m_WatchedLaneWearSummary.LaneCount, m_WatchedLaneWearSummary.LanesWithWear);
-        }
-
-        private void MonitorRoadWearLanePipeline()
-        {
-            if (m_RoadWearPipelineWatchFrames <= 0) return;
-            m_RoadWearPipelineWatchFrames--;
-            if (++m_RoadWearPipelineWatchPoll % 5 != 0) return;
-
-            var currentStates = new Dictionary<Entity, string>();
-            RoadWearStats currentSummary = CaptureWornLaneRenderStates(currentStates);
-            if (currentSummary.LaneCount != m_WatchedLaneWearSummary.LaneCount ||
-                currentSummary.LanesWithWear != m_WatchedLaneWearSummary.LanesWithWear)
-                Mod.Log.InfoFormat("Road wear lane pipeline totals changed: framesRemaining={0}, lanes={1}->{2}, lanesWithWear={3}->{4}",
-                    m_RoadWearPipelineWatchFrames,
-                    m_WatchedLaneWearSummary.LaneCount, currentSummary.LaneCount,
-                    m_WatchedLaneWearSummary.LanesWithWear, currentSummary.LanesWithWear);
-
-            var nextStates = new Dictionary<Entity, string>();
-            foreach (KeyValuePair<Entity, string> entry in currentStates)
-            {
-                if (!m_WatchedLaneStates.TryGetValue(entry.Key, out string previous))
-                {
-                    Mod.Log.InfoFormat("Road wear lane pipeline: lane added, framesRemaining={0}, lane={1}, {2}",
-                        m_RoadWearPipelineWatchFrames, entry.Key, entry.Value);
-                    nextStates.Add(entry.Key, entry.Value);
-                    continue;
-                }
-                // A zero culling index means PreCulling currently has no entry for
-                // this lane. Ignore that transient visibility/culling state and keep
-                // the last valid batch mapping until the lane is indexed again.
-                if (entry.Value.IndexOf("culling=no-entry", StringComparison.Ordinal) >= 0)
-                {
-                    nextStates.Add(entry.Key, previous);
-                    continue;
-                }
-                if (!string.Equals(previous, entry.Value, StringComparison.Ordinal))
-                    Mod.Log.InfoFormat("Road wear lane pipeline: lane state changed, framesRemaining={0}, lane={1}, before=[{2}], after=[{3}]",
-                        m_RoadWearPipelineWatchFrames, entry.Key, previous, entry.Value);
-                nextStates.Add(entry.Key, entry.Value);
-            }
-            foreach (KeyValuePair<Entity, string> entry in m_WatchedLaneStates)
-                if (!nextStates.ContainsKey(entry.Key))
-                    Mod.Log.InfoFormat("Road wear lane pipeline: lane removed, framesRemaining={0}, lane={1}, before=[{2}]",
-                        m_RoadWearPipelineWatchFrames, entry.Key, entry.Value);
-
-            m_WatchedLaneStates.Clear();
-            foreach (KeyValuePair<Entity, string> entry in nextStates)
-                m_WatchedLaneStates.Add(entry.Key, entry.Value);
-            m_WatchedLaneWearSummary = currentSummary;
-        }
-
-        private RoadWearStats CaptureWornLaneRenderStates(Dictionary<Entity, string> states)
-        {
-            RoadWearStats summary = default;
-            NativeList<PreCullingData> cullingData = m_PreCullingSystem.GetCullingData(true, out JobHandle dependencies);
-            dependencies.Complete();
-
-            using (NativeArray<Entity> lanes = m_LaneConditionQuery.ToEntityArray(Allocator.Temp))
-            {
-                foreach (Entity lane in lanes)
-                {
-                    LaneCondition condition = EntityManager.GetComponentData<LaneCondition>(lane);
-                    summary.Add(condition.m_Wear);
-
-                    Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                    Entity prefab = EntityManager.HasComponent<PrefabRef>(lane)
-                        ? EntityManager.GetComponentData<PrefabRef>(lane).m_Prefab
-                        : Entity.Null;
-                    int cullingIndex = EntityManager.HasComponent<CullingInfo>(lane)
-                        ? EntityManager.GetComponentData<CullingInfo>(lane).m_CullingIndex
-                        : 0;
-                    bool hasCullingData = cullingIndex > 0 && cullingIndex < cullingData.Length;
-                    PreCullingFlags flags = hasCullingData ? cullingData[cullingIndex].m_Flags : 0;
-                    string cullingState = hasCullingData
-                        ? string.Format(CultureInfo.InvariantCulture, "laneCondition={0},updated={1},batchesUpdated={2}",
-                            (flags & PreCullingFlags.LaneCondition) != 0,
-                            (flags & PreCullingFlags.Updated) != 0,
-                            (flags & PreCullingFlags.BatchesUpdated) != 0)
-                        : "no-entry";
-                    string meshBatches = "no-entry";
-                    if (hasCullingData && EntityManager.HasBuffer<MeshBatch>(lane))
-                    {
-                        DynamicBuffer<MeshBatch> batches = EntityManager.GetBuffer<MeshBatch>(lane, true);
-                        var batchItems = new List<string>(batches.Length);
-                        for (int i = 0; i < batches.Length; i++)
-                        {
-                            MeshBatch batch = batches[i];
-                            batchItems.Add(string.Format(CultureInfo.InvariantCulture, "g{0}/i{1}/mg{2}/m{3}/t{4}",
-                                batch.m_GroupIndex, batch.m_InstanceIndex, batch.m_MeshGroup,
-                                batch.m_MeshIndex, batch.m_TileIndex));
-                        }
-                        meshBatches = string.Join(";", batchItems);
-                    }
-                    else if (hasCullingData)
-                    {
-                        meshBatches = "none";
-                    }
-
-                    string state = string.Format(CultureInfo.InvariantCulture,
-                        "owner={0},prefab={1},wearPresent={2},ecsUpdated={3},ecsBatchesUpdated={4},culling={5},meshBatches=[{6}]",
-                        owner, prefab, condition.m_Wear > 0f,
-                        EntityManager.HasComponent<Updated>(lane), EntityManager.HasComponent<BatchesUpdated>(lane),
-                        cullingState, meshBatches);
-                    states[lane] = state;
-                }
-            }
-            return summary;
-        }
-
-        private void StartRoadBatchMaterialWatch()
-        {
-            m_WatchedRoadBatchMaterials.Clear();
-            m_WatchedRoadBatchMaterialCount = CaptureRoadBatchMaterials(m_WatchedRoadBatchMaterials);
-            m_RoadBatchMaterialWatchFrames = 3600;
-            m_RoadBatchMaterialWatchPoll = 0;
-            Mod.Log.InfoFormat("Road batch-material watch started: frames=3600, matchingMaterials={0}, totalMaterials={1}; attach and remove a connected road to compare the actual renderer materials",
-                m_WatchedRoadBatchMaterialCount, m_ManagedBatchSystem.materialCount);
-        }
-
-        private void MonitorRoadBatchMaterials()
-        {
-            if (m_RoadBatchMaterialWatchFrames <= 0) return;
-            m_RoadBatchMaterialWatchFrames--;
-            if (++m_RoadBatchMaterialWatchPoll % 10 != 0) return;
-
-            var current = new Dictionary<int, string>();
-            int currentCount = CaptureRoadBatchMaterials(current);
-            var changes = new List<string>();
-            foreach (KeyValuePair<int, string> material in current)
-            {
-                if (!m_WatchedRoadBatchMaterials.TryGetValue(material.Key, out string previous))
-                    changes.Add("added=" + material.Value);
-                else if (!string.Equals(previous, material.Value, StringComparison.Ordinal))
-                    changes.Add("changed=" + material.Value);
-            }
-            foreach (KeyValuePair<int, string> material in m_WatchedRoadBatchMaterials)
-                if (!current.ContainsKey(material.Key)) changes.Add("removed=" + material.Value);
-
-            if (changes.Count > 0 || currentCount != m_WatchedRoadBatchMaterialCount)
-                Mod.Log.InfoFormat("Road batch-material state changed: framesRemaining={0}, matchingMaterials={1}->{2}, totalMaterials={3}, changes=[{4}]",
-                    m_RoadBatchMaterialWatchFrames, m_WatchedRoadBatchMaterialCount, currentCount,
-                    m_ManagedBatchSystem.materialCount, string.Join("; ", changes));
-
-            m_WatchedRoadBatchMaterials.Clear();
-            foreach (KeyValuePair<int, string> material in current)
-                m_WatchedRoadBatchMaterials.Add(material.Key, material.Value);
-            m_WatchedRoadBatchMaterialCount = currentCount;
-        }
-
-        private int CaptureRoadBatchMaterials(Dictionary<int, string> materials)
-        {
-            if (m_ManagedBatchSystem == null) return 0;
-            foreach (UnityEngine.Material material in m_ManagedBatchSystem.materials.Values)
-            {
-                if (material == null ||
-                    (!material.HasProperty("colossal_CurveDeterioration") &&
-                     !material.HasProperty("_WorldspaceAlbedo") &&
-                     !material.HasProperty("_BaseColorMap"))) continue;
-
-                Texture baseColor = material.HasProperty("_BaseColorMap") ? material.GetTexture("_BaseColorMap") : null;
-                Texture worldspaceAlbedo = material.HasProperty("_WorldspaceAlbedo") ? material.GetTexture("_WorldspaceAlbedo") : null;
-                Texture normal = material.HasProperty("_NormalMap") ? material.GetTexture("_NormalMap") : null;
-                Texture worldspaceNormal = material.HasProperty("_WorldspaceNormalMap") ? material.GetTexture("_WorldspaceNormalMap") : null;
-                Texture mask = material.HasProperty("_MaskMap") ? material.GetTexture("_MaskMap") : null;
-                materials[material.GetInstanceID()] = string.Format(CultureInfo.InvariantCulture,
-                    "id={0},name='{1}',shader='{2}',base={3},worldspaceAlbedo={4},normal={5},worldspaceNormal={6},mask={7}",
-                    material.GetInstanceID(), material.name, material.shader != null ? material.shader.name : "<null>",
-                    DescribeUnityTexture(baseColor), DescribeUnityTexture(worldspaceAlbedo),
-                    DescribeUnityTexture(normal), DescribeUnityTexture(worldspaceNormal), DescribeUnityTexture(mask));
-            }
-            return materials.Count;
-        }
-
-        private static string DescribeUnityTexture(Texture texture)
-        {
-            return texture == null ? "<null>" : texture.name + "#" + texture.GetInstanceID();
-        }
-
-        private static string DescribeMaterialState(SurfaceAsset material)
-        {
-            if (material == null) return "<null>";
-            bool loaded = false;
-            try
-            {
-                material.LoadProperties(false);
-                loaded = true;
-                return "name=" + material.name + ";template=" + material.materialTemplateHash + ";keywords=" +
-                    string.Join(",", material.keywords.OrderBy(value => value, StringComparer.Ordinal)) + ";textures=" +
-                    string.Join(",", material.textures.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                        .Select(pair => pair.Key + "=" + (pair.Value?.id.ToString() ?? "<null>")));
-            }
-            catch (Exception exception) { return "<unavailable: " + exception.Message + ">"; }
-            finally { if (loaded) material.UnloadProperties(); }
-        }
-
-        private string DescribeRoadPrefab(Entity road)
-        {
-            if (!EntityManager.HasComponent<PrefabRef>(road)) return "<no PrefabRef>";
-            return "prefab=" + EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
-        }
-
-        private Dictionary<Entity, RoadWearStats> CaptureRoadWearStats(IEnumerable<Entity> roads)
-        {
-            var roadSet = new HashSet<Entity>(roads);
-            var statsByRoad = new Dictionary<Entity, RoadWearStats>();
-            using (NativeArray<Entity> lanes = m_LaneConditionQuery.ToEntityArray(Allocator.Temp))
-            {
-                foreach (Entity lane in lanes)
-                {
-                    Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                    if (!roadSet.Contains(owner)) continue;
-
-                    statsByRoad.TryGetValue(owner, out RoadWearStats stats);
-                    stats.Add(EntityManager.GetComponentData<LaneCondition>(lane).m_Wear);
-                    statsByRoad[owner] = stats;
-                }
-            }
-            return statsByRoad;
-        }
-
         private bool TryQueueMatchingRoadReplacement(Entity road, Dictionary<Entity, Entity> replacementRoads)
         {
             if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road) ||
@@ -1410,8 +950,6 @@ namespace AutomaticTextureReplacer
             };
 
             Entity definition = EntityManager.CreateEntity();
-            if (!EntityManager.HasComponent<RoadReplacementPending>(road))
-                EntityManager.AddComponent<RoadReplacementPending>(road);
             EntityManager.AddComponentData(definition, new CreationDefinition
             {
                 m_Prefab = replacementRoadPrefab,
@@ -1444,8 +982,28 @@ namespace AutomaticTextureReplacer
             // Do not set PrefabRef on the live edge here: GenerateEdgesSystem
             // creates Temp.m_Original, and LaneSystem uses that link to carry
             // LaneCondition to the rebuilt lane entities.
-            EntityManager.AddComponent<Updated>(definition);
+            // The definition is intentionally not marked Updated here. All
+            // definitions created during this PrefabUpdate pass are signalled
+            // together by DispatchPendingDefinitionUpdates().
+            m_PendingDefinitionUpdates.Add(definition);
             return true;
+        }
+
+        private void DispatchPendingDefinitionUpdates()
+        {
+            bool definitionsUpdated = false;
+            foreach (Entity definition in m_PendingDefinitionUpdates)
+            {
+                if (EntityManager.Exists(definition) &&
+                    !EntityManager.HasComponent<Updated>(definition))
+                {
+                    EntityManager.AddComponent<Updated>(definition);
+                    definitionsUpdated = true;
+                }
+            }
+            m_PendingDefinitionUpdates.Clear();
+            if (definitionsUpdated)
+                m_NetworkApplyRequested = true;
         }
 
         private string GetRuleVariantKey(RoadTextureRule rule)
@@ -1984,83 +1542,6 @@ namespace AutomaticTextureReplacer
             if (section.m_Pieces != null)
                 foreach (NetPieceInfo info in section.m_Pieces)
                     if (info?.m_Piece != null && m_PrefabSystem.TryGetEntity(info.m_Piece, out Entity pieceEntity)) pieces.Add(pieceEntity);
-        }
-
-        private void DumpSmallRoadReplacementTree(Dictionary<Entity, Entity> replacements)
-        {
-            if (m_SmallRoadReplacementTreeLogged) return;
-            using (NativeArray<Entity> prefabs = m_RoadPrefabQuery.ToEntityArray(Allocator.Temp))
-            {
-                foreach (Entity entity in prefabs)
-                {
-                    if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(entity, out NetGeometryPrefab road) || road == null ||
-                        !string.Equals(road.name, "Small Road", StringComparison.OrdinalIgnoreCase)) continue;
-                    var lines = new List<string>
-                    {
-                        "Small Road replacement tree: source prefab='" + road.name + "' [" + road.GetPrefabID() + "]",
-                        "Each piece shows source -> cloned replacement and both material slots."
-                    };
-                    var visited = new HashSet<NetSectionPrefab>();
-                    foreach (NetSectionInfo section in road.m_Sections ?? Array.Empty<NetSectionInfo>())
-                        if (section?.m_Section != null) AppendSectionTree(lines, section.m_Section, replacements, visited, "", section.m_Offset);
-                    /* Mod.Log.Info("\n" + string.Join("\n", lines)) */;
-                    m_SmallRoadReplacementTreeLogged = true;
-                    return;
-                }
-            }
-        }
-
-        private void AppendSectionTree(List<string> lines, NetSectionPrefab section, Dictionary<Entity, Entity> replacements,
-            HashSet<NetSectionPrefab> visited, string indent, Unity.Mathematics.float3 sectionOffset)
-        {
-            if (!visited.Add(section))
-            {
-                lines.Add(indent + "└─ Section '" + section.name + "' <already shown>");
-                return;
-            }
-            lines.Add(indent + "└─ Section '" + section.name + "' [" + section.GetPrefabID() + "]; offset=" + sectionOffset);
-            string childIndent = indent + "   ";
-            foreach (NetPieceInfo info in section.m_Pieces ?? Array.Empty<NetPieceInfo>())
-            {
-                if (info?.m_Piece == null || !m_PrefabSystem.TryGetEntity(info.m_Piece, out Entity sourceEntity)) continue;
-                replacements.TryGetValue(sourceEntity, out Entity cloneEntity);
-                NetPiecePrefab clone = cloneEntity != Entity.Null && m_PrefabSystem.TryGetPrefab<NetPiecePrefab>(cloneEntity, out NetPiecePrefab resolved) ? resolved : null;
-                lines.Add(childIndent + "├─ Piece '" + info.m_Piece.name + "' [" + info.m_Piece.GetPrefabID() + "]; offset=" + info.m_Offset +
-                    (clone == null ? "\n" + childIndent + "│  └─ replacement: <none>" : "\n" + childIndent + "│  └─ replacement: '" + clone.name + "' [" + clone.GetPrefabID() + "]"));
-                AppendPieceMaterials(lines, childIndent + "│     ", info.m_Piece, clone);
-            }
-            foreach (NetSubSectionInfo sub in section.m_SubSections ?? Array.Empty<NetSubSectionInfo>())
-                if (sub?.m_Section != null) AppendSectionTree(lines, sub.m_Section, replacements, visited, childIndent, default);
-        }
-
-        private static void AppendPieceMaterials(List<string> lines, string indent, NetPiecePrefab source, NetPiecePrefab clone)
-        {
-            SurfaceAsset[] sourceMaterials = source.surfaceAssets?.ToArray() ?? Array.Empty<SurfaceAsset>();
-            SurfaceAsset[] cloneMaterials = clone?.surfaceAssets?.ToArray() ?? Array.Empty<SurfaceAsset>();
-            int length = Math.Max(sourceMaterials.Length, cloneMaterials.Length);
-            for (int index = 0; index < length; index++)
-            {
-                SurfaceAsset original = index < sourceMaterials.Length ? sourceMaterials[index] : null;
-                SurfaceAsset replacement = index < cloneMaterials.Length ? cloneMaterials[index] : null;
-                lines.Add(indent + "├─ Material slot " + index + ": " + DescribeMaterial(original) + " => " + DescribeMaterial(replacement));
-            }
-        }
-
-        private static string DescribeMaterial(SurfaceAsset material)
-        {
-            if (material == null) return "<none>";
-            bool loaded = false;
-            try
-            {
-                material.LoadProperties(false);
-                loaded = true;
-                string maps = string.Join(", ", material.textures.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                    .Select(pair => pair.Key + "=" + (pair.Value?.name ?? "<null>")));
-                return "'" + material.name + "'; template=" + material.materialTemplateHash + "; keywords=[" +
-                    string.Join(",", material.keywords.OrderBy(value => value, StringComparer.Ordinal)) + "]; maps=[" + maps + "]";
-            }
-            catch (Exception exception) { return "'" + material.name + "'; <unavailable: " + exception.Message + ">"; }
-            finally { if (loaded) material.UnloadProperties(); }
         }
 
         private SurfaceAsset[] ClonePieceMaterials(int ruleId, RulePrefabCache cache, RenderPrefab sourcePiece)
@@ -2807,83 +2288,6 @@ namespace AutomaticTextureReplacer
             /* Mod.Log.InfoFormat("Road Revert All completed: roadsRestored={0}; source prefabs resolved by replacement prefab name", restored) */;
         }
 
-        private void MarkRoadBatchRefresh(Entity road, bool markUpdated)
-        {
-            if (road == Entity.Null || !EntityManager.Exists(road)) return;
-
-            // This is the same marker emitted by GenerateEdgesSystem when a
-            // bulldozer preview regenerates an existing edge. Updated alone
-            // keeps the network composition alive, but does not request the
-            // renderer's batch refresh for the original edge.
-            if (markUpdated) EnsureComponent<Updated>(road);
-            EnsureComponent<BatchesUpdated>(road);
-            MarkRoadNodeBatchRefresh(road);
-
-            // Bulldozer preview also marks every edge in the road aggregate.
-            // Without this, only the edge under replacement receives the
-            // renderer event while adjacent segments in the same aggregate
-            // keep their stale lane/road batch state.
-            if (!EntityManager.HasComponent<Aggregated>(road))
-                return;
-
-            Aggregated aggregated = EntityManager.GetComponentData<Aggregated>(road);
-            if (aggregated.m_Aggregate == Entity.Null ||
-                !EntityManager.HasBuffer<AggregateElement>(aggregated.m_Aggregate))
-                return;
-
-            DynamicBuffer<AggregateElement> elements =
-                EntityManager.GetBuffer<AggregateElement>(aggregated.m_Aggregate, true);
-            for (int index = 0; index < elements.Length; index++)
-            {
-                Entity edge = elements[index].m_Edge;
-                if (edge != Entity.Null && EntityManager.Exists(edge))
-                {
-                    EnsureComponent<BatchesUpdated>(edge);
-                    MarkRoadNodeBatchRefresh(edge);
-                }
-            }
-        }
-
-        private void MarkRoadNodeBatchRefresh(Entity edge)
-        {
-            if (!EntityManager.HasComponent<Edge>(edge)) return;
-
-            Edge edgeData = EntityManager.GetComponentData<Edge>(edge);
-            if (edgeData.m_Start != Entity.Null && EntityManager.Exists(edgeData.m_Start))
-            {
-                EnsureComponent<BatchesUpdated>(edgeData.m_Start);
-                MarkConnectedRoadBatchRefresh(edgeData.m_Start);
-            }
-            if (edgeData.m_End != Entity.Null && EntityManager.Exists(edgeData.m_End))
-            {
-                EnsureComponent<BatchesUpdated>(edgeData.m_End);
-                MarkConnectedRoadBatchRefresh(edgeData.m_End);
-            }
-        }
-
-        private void MarkConnectedRoadBatchRefresh(Entity node)
-        {
-            // GenerateNodesSystem's AddConnectedEdges path causes the game to
-            // duplicate/rebuild every edge incident to the regenerated node.
-            // BatchesUpdated alone only refreshes the old lane instances and
-            // leaves the generated straight/intersection transition geometry
-            // untouched. Updated is needed here so the normal composition and
-            // LaneSystem path runs for these neighboring edges as well.
-            if (!EntityManager.HasBuffer<ConnectedEdge>(node)) return;
-
-            DynamicBuffer<ConnectedEdge> connectedEdges =
-                EntityManager.GetBuffer<ConnectedEdge>(node, true);
-            for (int index = 0; index < connectedEdges.Length; index++)
-            {
-                Entity edge = connectedEdges[index].m_Edge;
-                if (edge != Entity.Null && EntityManager.Exists(edge))
-                {
-                    EnsureComponent<Updated>(edge);
-                    EnsureComponent<BatchesUpdated>(edge);
-                }
-            }
-        }
-
         private Dictionary<string, List<Entity>> BuildOriginalRoadPrefabNameIndex()
         {
             var prefabsByName = new Dictionary<string, List<Entity>>(StringComparer.Ordinal);
@@ -3013,580 +2417,6 @@ namespace AutomaticTextureReplacer
             return clearedEntries;
         }
 
-        private void QueueRoadWearBatchRefresh(Entity road, RoadWearStats? wearBefore = null)
-        {
-            if (road != Entity.Null && !m_PendingRoadWearBatchRefreshes.ContainsKey(road))
-            {
-                var pending = new PendingRoadWearRefresh
-                {
-                    // ManagedBatchSystem creates the material groups after the
-                    // composition pass.  Remembering this count lets the final
-                    // refresh wait for that pass instead of updating the old
-                    // lane instances which are about to be discarded.
-                    MaterialCountWhenQueued = m_ManagedBatchSystem != null ? m_ManagedBatchSystem.materialCount : 0,
-                };
-                if (wearBefore.HasValue && wearBefore.Value.LaneCount > 0)
-                {
-                    pending.HasBeforeSnapshot = true;
-                    pending.Before = wearBefore.Value;
-                }
-
-                // A direct PrefabRef replacement can create new lane entities.
-                // Preserve the same state that the game's GenerateEdgesSystem
-                // carries through a normal tool rebuild.
-                CollectRoadWearOwners(road, pending.LaneOwners);
-                if (EntityManager.HasComponent<NetCondition>(road))
-                {
-                    pending.HasNetCondition = true;
-                    pending.NetCondition = EntityManager.GetComponentData<NetCondition>(road);
-                }
-                using (NativeArray<Entity> conditionLanes = m_LaneConditionQuery.ToEntityArray(Allocator.Temp))
-                {
-                    foreach (Entity lane in conditionLanes)
-                    {
-                        if (!EntityManager.HasComponent<Lane>(lane) ||
-                            !EntityManager.HasComponent<Owner>(lane) ||
-                            !pending.LaneOwners.Contains(EntityManager.GetComponentData<Owner>(lane).m_Owner))
-                            continue;
-
-                        Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                        if (!pending.LaneConditionsByOwner.TryGetValue(owner, out Dictionary<Lane, LaneCondition> conditions))
-                        {
-                            conditions = new Dictionary<Lane, LaneCondition>();
-                            pending.LaneConditionsByOwner.Add(owner, conditions);
-                        }
-                        Lane laneData = EntityManager.GetComponentData<Lane>(lane);
-                        LaneCondition condition = EntityManager.GetComponentData<LaneCondition>(lane);
-                        conditions[laneData] = condition;
-                        if (!pending.LaneSnapshotsByOwner.TryGetValue(owner, out List<LaneWearSnapshot> snapshots))
-                        {
-                            snapshots = new List<LaneWearSnapshot>();
-                            pending.LaneSnapshotsByOwner.Add(owner, snapshots);
-                        }
-                        snapshots.Add(new LaneWearSnapshot
-                        {
-                            Lane = laneData,
-                            Curve = EntityManager.HasComponent<Curve>(lane)
-                                ? EntityManager.GetComponentData<Curve>(lane)
-                                : default,
-                            Prefab = EntityManager.HasComponent<PrefabRef>(lane)
-                                ? EntityManager.GetComponentData<PrefabRef>(lane).m_Prefab
-                                : Entity.Null,
-                            Condition = condition,
-                        });
-                    }
-                }
-                m_PendingRoadWearBatchRefreshes.Add(road, pending);
-            }
-        }
-
-        private void CollectRoadWearOwners(Entity road, HashSet<Entity> owners)
-        {
-            if (road == Entity.Null || !EntityManager.Exists(road) || !owners.Add(road)) return;
-
-            if (EntityManager.HasComponent<Edge>(road))
-            {
-                Edge edge = EntityManager.GetComponentData<Edge>(road);
-                CollectRoadWearNodeOwners(edge.m_Start, owners);
-                CollectRoadWearNodeOwners(edge.m_End, owners);
-            }
-
-            if (!EntityManager.HasComponent<Aggregated>(road)) return;
-            Aggregated aggregated = EntityManager.GetComponentData<Aggregated>(road);
-            if (aggregated.m_Aggregate == Entity.Null ||
-                !EntityManager.HasBuffer<AggregateElement>(aggregated.m_Aggregate))
-                return;
-
-            DynamicBuffer<AggregateElement> elements =
-                EntityManager.GetBuffer<AggregateElement>(aggregated.m_Aggregate, true);
-            for (int index = 0; index < elements.Length; index++)
-            {
-                Entity edgeEntity = elements[index].m_Edge;
-                if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity)) continue;
-                owners.Add(edgeEntity);
-                if (!EntityManager.HasComponent<Edge>(edgeEntity)) continue;
-                Edge edge = EntityManager.GetComponentData<Edge>(edgeEntity);
-                CollectRoadWearNodeOwners(edge.m_Start, owners);
-                CollectRoadWearNodeOwners(edge.m_End, owners);
-            }
-        }
-
-        private void CollectRoadWearNodeOwners(Entity node, HashSet<Entity> owners)
-        {
-            if (node == Entity.Null || !EntityManager.Exists(node)) return;
-            owners.Add(node);
-            if (!EntityManager.HasBuffer<ConnectedEdge>(node)) return;
-
-            DynamicBuffer<ConnectedEdge> connectedEdges =
-                EntityManager.GetBuffer<ConnectedEdge>(node, true);
-            for (int index = 0; index < connectedEdges.Length; index++)
-            {
-                Entity edgeEntity = connectedEdges[index].m_Edge;
-                if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity)) continue;
-                owners.Add(edgeEntity);
-                if (!EntityManager.HasComponent<Edge>(edgeEntity)) continue;
-                Edge edge = EntityManager.GetComponentData<Edge>(edgeEntity);
-                if (edge.m_Start != Entity.Null) owners.Add(edge.m_Start);
-                if (edge.m_End != Entity.Null) owners.Add(edge.m_End);
-            }
-        }
-
-        // Retained as source for the discarded fixed-frame experiment. It is
-        // intentionally excluded so it cannot become a second update path.
-#if false
-        private void LegacyCompletePendingRoadWearBatchRefresh()
-        {
-            if (m_PendingRoadWearBatchRefreshes.Count == 0) return;
-
-            using NativeArray<Entity> lanes = m_RoadRenderLaneQuery.ToEntityArray(Allocator.Temp);
-            var lanesByOwner = new Dictionary<Entity, List<Entity>>();
-            foreach (Entity lane in lanes)
-            {
-                Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                if (!lanesByOwner.TryGetValue(owner, out List<Entity> ownerLanes))
-                {
-                    ownerLanes = new List<Entity>();
-                    lanesByOwner.Add(owner, ownerLanes);
-                }
-                ownerLanes.Add(lane);
-            }
-
-            foreach (Entity road in m_PendingRoadWearBatchRefreshes.Keys.ToArray())
-            {
-                if (!EntityManager.Exists(road) || EntityManager.HasComponent<Deleted>(road))
-                {
-                    m_PendingRoadWearBatchRefreshes.Remove(road);
-                    continue;
-                }
-
-                PendingRoadWearRefresh pending = m_PendingRoadWearBatchRefreshes[road];
-                pending.FramesWaiting++;
-                bool networkUpdateInProgress = EntityManager.HasComponent<Updated>(road);
-                bool hasFinalLaneBatches = false;
-                if (lanesByRoad.TryGetValue(road, out List<Entity> roadLanes))
-                {
-                    foreach (Entity lane in roadLanes)
-                    {
-                        hasFinalLaneBatches |= EntityManager.HasBuffer<MeshBatch>(lane) &&
-                            EntityManager.GetBuffer<MeshBatch>(lane, true).Length > 0;
-                        if (EntityManager.HasComponent<Updated>(lane) || EntityManager.HasComponent<BatchesUpdated>(lane))
-                        {
-                            networkUpdateInProgress = true;
-                        }
-                    }
-                }
-
-                // A prefab replacement first tears down the old lane batches,
-                // then creates the new managed batches asynchronously.  The
-                // earlier experiment refreshed LaneCondition as soon as the
-                // ECS markers disappeared, i.e. before this second step, and
-                // therefore never touched the final CarLane overlay instances.
-                // The material count can rise before the game finishes adding
-                // lane instances (the prior code observed this after 5 frames).
-                // Always wait through the full renderer hand-off, including
-                // the cached-material case.
-                bool rendererSettled = pending.FramesWaiting >= 90;
-                pending.StableFrames = !networkUpdateInProgress && hasFinalLaneBatches && rendererSettled
-                    ? pending.StableFrames + 1 : 0;
-                if (pending.StableFrames < 5) continue;
-
-                m_PendingRoadWearBatchRefreshes.Remove(road);
-                int refreshedLanes = 0;
-                int invalidatedBatches = 0;
-                if (lanesByRoad.TryGetValue(road, out List<Entity> finalLanes))
-                {
-                    foreach (Entity lane in finalLanes)
-                    {
-                        // BatchInstanceSystem normally preserves an existing
-                        // MeshBatch when mesh-group/index/tile still match.
-                        // That is exactly what made the earlier Updated-only
-                        // refresh a no-op.  A real topology change makes these
-                        // identities differ, so it removes the old CarLane
-                        // instance and adds a fresh one.  Invalidate only this
-                        // transient identity: the game still owns both the
-                        // removal and recreation in its normal batch pass.
-                        invalidatedBatches += InvalidateLaneBatchIdentity(lane);
-
-                        // This is deliberately a lane-instance refresh, not a
-                        // LaneCondition edit. RoadVisualTweaks identifies the
-                        // tire-mark layer as CarLane material/batches; keeping
-                        // the current condition intact is essential.
-                        EnsureComponent<Updated>(lane);
-                        EnsureComponent<BatchesUpdated>(lane);
-                        refreshedLanes++;
-                    }
-                }
-                m_BatchDataSystem.InstancePropertiesUpdated();
-                /* Mod.Log.InfoFormat("Road lane-overlay batches recreated after replacement: road={0}, lanes={1}, batches={2}, waitedFrames={3}, materials={4}->{5}",
-                    road, refreshedLanes, invalidatedBatches, pending.FramesWaiting, pending.MaterialCountWhenQueued,
-                    m_ManagedBatchSystem != null ? m_ManagedBatchSystem.materialCount : 0); */
-            }
-        }
-
-#endif
-
-        public void CompletePendingRoadWearBatchRefresh()
-        {
-            if (m_PendingRoadWearBatchRefreshes.Count == 0) return;
-
-            using NativeArray<Entity> lanes = m_RoadRenderLaneQuery.ToEntityArray(Allocator.Temp);
-            var lanesByOwner = new Dictionary<Entity, List<Entity>>();
-            foreach (Entity lane in lanes)
-            {
-                Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                if (!lanesByOwner.TryGetValue(owner, out List<Entity> ownerLanes))
-                {
-                    ownerLanes = new List<Entity>();
-                    lanesByOwner.Add(owner, ownerLanes);
-                }
-                ownerLanes.Add(lane);
-            }
-
-            var completedRoads = new List<Entity>();
-            int completedLanes = 0;
-            foreach (KeyValuePair<Entity, PendingRoadWearRefresh> entry in m_PendingRoadWearBatchRefreshes)
-            {
-                if (!EntityManager.Exists(entry.Key) || EntityManager.HasComponent<Deleted>(entry.Key))
-                {
-                    completedRoads.Add(entry.Key);
-                    continue;
-                }
-                if (!entry.Value.BatchRebuildRequested)
-                    continue;
-
-                // Transition pieces at a straight/intersection boundary can be
-                // owned by an endpoint node (or an aggregate edge), not by the
-                // replaced road entity. Wait for all captured owners.
-                var roadLanes = new List<Entity>();
-                var seenLanes = new HashSet<Entity>();
-                foreach (Entity owner in entry.Value.LaneOwners)
-                {
-                    if (!lanesByOwner.TryGetValue(owner, out List<Entity> ownerLanes)) continue;
-                    foreach (Entity lane in ownerLanes)
-                    {
-                        if (seenLanes.Add(lane)) roadLanes.Add(lane);
-                    }
-                }
-                if (roadLanes.Count == 0) continue;
-
-                // The request was issued after ModificationBarrier4. This
-                // PrefabUpdate pass is therefore after the renderer had a
-                // chance to process it. Verify the actual MeshBatch result,
-                // rather than guessing readiness from a frame counter.
-                bool hasLaneBatch = false;
-                bool allInstancesReady = true;
-                foreach (Entity lane in roadLanes)
-                {
-                    if (!EntityManager.HasBuffer<MeshBatch>(lane)) continue;
-                    DynamicBuffer<MeshBatch> batches = EntityManager.GetBuffer<MeshBatch>(lane, true);
-                    if (batches.Length == 0) continue;
-                    hasLaneBatch = true;
-                    for (int index = 0; index < batches.Length; index++)
-                    {
-                        if (batches[index].m_InstanceIndex < 0)
-                        {
-                            allInstancesReady = false;
-                            break;
-                        }
-                    }
-                    if (!allInstancesReady) break;
-                }
-
-                if (!hasLaneBatch || !allInstancesReady) continue;
-                completedRoads.Add(entry.Key);
-                completedLanes += entry.Value.RebuiltLaneCount > 0
-                    ? entry.Value.RebuiltLaneCount : roadLanes.Count;
-            }
-
-            if (completedRoads.Count == 0) return;
-            foreach (Entity road in completedRoads)
-                m_PendingRoadWearBatchRefreshes.Remove(road);
-
-            // BatchInstanceSystem has finished rebuilding/reusing the final
-            // instances. Only now reread unchanged LaneCondition.m_Wear into
-            // the renderer's CurveDeterioration property.
-            m_BatchDataSystem.InstancePropertiesUpdated();
-            Mod.Log.InfoFormat("Road wear instance properties refreshed after BatchManagerSystem and before BatchDataSystem: roads={0}, lanes={1}",
-                completedRoads.Count, completedLanes);
-        }
-
-#if false
-        private int InvalidateLaneBatchIdentity(Entity lane)
-        {
-            if (!EntityManager.HasBuffer<MeshBatch>(lane)) return 0;
-            DynamicBuffer<MeshBatch> batches = EntityManager.GetBuffer<MeshBatch>(lane);
-            for (int index = 0; index < batches.Length; index++)
-            {
-                MeshBatch batch = batches[index];
-                batch.m_MeshIndex = byte.MaxValue;
-                batches[index] = batch;
-            }
-            return batches.Length;
-        }
-
-        public void LegacyRebuildReadyRoadWearCompositions()
-        {
-            if (m_RoadWearRefreshReady.Count == 0) return;
-
-            var readyRoads = new HashSet<Entity>();
-            foreach (KeyValuePair<Entity, PendingRoadWearRefresh> entry in m_RoadWearRefreshReady)
-            {
-                if (!EntityManager.Exists(entry.Key) || EntityManager.HasComponent<Deleted>(entry.Key)) continue;
-                readyRoads.Add(entry.Key);
-                // RoadReplacementSystem runs in PrefabUpdate, after these game
-                // systems. Reassert Updated here so CompositionSelectSystem and
-                // LaneSystem consume it on their next pass instead of cleanup
-                // removing the late marker first.
-                EnsureComponent<Updated>(entry.Key);
-                m_RoadsAwaitingLaneWearRefresh[entry.Key] = entry.Value;
-            }
-            m_RoadWearRefreshReady.Clear();
-            if (readyRoads.Count == 0) return;
-
-            Mod.Log.InfoFormat("Road wear network rebuild requested before CompositionSelectSystem: roads={0}", readyRoads.Count);
-        }
-
-        public void LegacyRefreshLaneWearAfterNativeRebuild()
-        {
-            if (m_RoadsAwaitingLaneWearRefresh.Count == 0) return;
-
-            var readyRoads = new HashSet<Entity>();
-            RoadWearStats before = default;
-            bool hasBeforeSnapshot = true;
-            foreach (KeyValuePair<Entity, PendingRoadWearRefresh> entry in m_RoadsAwaitingLaneWearRefresh)
-            {
-                if (!EntityManager.Exists(entry.Key) || EntityManager.HasComponent<Deleted>(entry.Key)) continue;
-                readyRoads.Add(entry.Key);
-                if (!entry.Value.HasBeforeSnapshot)
-                {
-                    hasBeforeSnapshot = false;
-                    continue;
-                }
-                before.LaneCount += entry.Value.Before.LaneCount;
-                before.LanesWithWear += entry.Value.Before.LanesWithWear;
-                before.TotalWear += entry.Value.Before.TotalWear;
-                before.MaximumWear = math.max(before.MaximumWear, entry.Value.Before.MaximumWear);
-            }
-            m_RoadsAwaitingLaneWearRefresh.Clear();
-            if (readyRoads.Count == 0) return;
-
-            RoadWearStats after = default;
-            using (NativeArray<Entity> lanes = m_LaneConditionQuery.ToEntityArray(Allocator.Temp))
-            {
-                foreach (Entity lane in lanes)
-                {
-                    if (!readyRoads.Contains(EntityManager.GetComponentData<Owner>(lane).m_Owner)) continue;
-                    float wear = EntityManager.GetComponentData<LaneCondition>(lane).m_Wear;
-                    after.Add(wear);
-                    // LaneSystem has rebuilt this lane from the new road
-                    // composition. Reassert its update event after the barrier
-                    // so PreCulling and BatchDataSystem process the final lane.
-                    EnsureComponent<Updated>(lane);
-                }
-            }
-
-            // Request the property upload after LaneSystem's command buffer has
-            // played back; BatchDataSystem runs after PreCulling in this frame.
-            m_BatchDataSystem.InstancePropertiesUpdated();
-            string beforeText = hasBeforeSnapshot
-                ? string.Format(CultureInfo.InvariantCulture, "beforeLanes={0}, beforeLanesWithWear={1}, beforeTotalWear={2:F3}, beforeMaxWear={3:F3}, ",
-                    before.LaneCount, before.LanesWithWear, before.TotalWear, before.MaximumWear)
-                : "beforeSnapshot=unavailable, ";
-            Mod.Log.InfoFormat("Road wear lane properties refreshed after LaneSystem barrier: roads={0}, {1}lanes={2}, lanesWithWear={3}, totalWear={4:F3}, maxWear={5:F3}",
-                readyRoads.Count, beforeText, after.LaneCount, after.LanesWithWear, after.TotalWear, after.MaximumWear);
-        }
-
-#endif
-
-        public void RebuildReadyRoadWearCompositions()
-        {
-            if (m_PendingRoadWearBatchRefreshes.Count == 0) return;
-
-            foreach (KeyValuePair<Entity, PendingRoadWearRefresh> entry in m_PendingRoadWearBatchRefreshes)
-            {
-                if (!entry.Value.BatchRebuildRequested && EntityManager.Exists(entry.Key) &&
-                    !EntityManager.HasComponent<Deleted>(entry.Key))
-                {
-                    // Keep the road update alive until CompositionSelectSystem
-                    // has consumed the replacement PrefabRef.
-                    EnsureComponent<Updated>(entry.Key);
-                }
-            }
-        }
-
-        public void RefreshLaneWearAfterNativeRebuild()
-        {
-            if (m_PendingRoadWearBatchRefreshes.Count == 0) return;
-
-            using NativeArray<Entity> lanes = m_RoadRenderLaneQuery.ToEntityArray(Allocator.Temp);
-            var lanesByOwner = new Dictionary<Entity, List<Entity>>();
-            foreach (Entity lane in lanes)
-            {
-                Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                if (!lanesByOwner.TryGetValue(owner, out List<Entity> ownerLanes))
-                {
-                    ownerLanes = new List<Entity>();
-                    lanesByOwner.Add(owner, ownerLanes);
-                }
-                ownerLanes.Add(lane);
-            }
-
-            int roadsRequested = 0;
-            int lanesRequested = 0;
-            int laneConditionsRestored = 0;
-            int netConditionsRestored = 0;
-            foreach (KeyValuePair<Entity, PendingRoadWearRefresh> entry in m_PendingRoadWearBatchRefreshes)
-            {
-                if (entry.Value.BatchRebuildRequested)
-                    continue;
-
-                // GenerateNodesSystem can consume the early marker while it
-                // creates the final transition entities. Reassert the same
-                // edge/node markers after composition, when the final owners
-                // are known, so BatchInstanceSystem sees the complete set.
-                foreach (Entity owner in entry.Value.LaneOwners)
-                {
-                    if (owner == Entity.Null || !EntityManager.Exists(owner)) continue;
-                    if (EntityManager.HasComponent<Edge>(owner))
-                    {
-                        EnsureComponent<BatchesUpdated>(owner);
-                        MarkRoadNodeBatchRefresh(owner);
-                    }
-                    else if (EntityManager.HasComponent<Node>(owner))
-                    {
-                        EnsureComponent<BatchesUpdated>(owner);
-                    }
-                }
-
-                var roadLanes = new List<Entity>();
-                var seenLanes = new HashSet<Entity>();
-                foreach (Entity owner in entry.Value.LaneOwners)
-                {
-                    if (!lanesByOwner.TryGetValue(owner, out List<Entity> ownerLanes)) continue;
-                    foreach (Entity lane in ownerLanes)
-                    {
-                        if (seenLanes.Add(lane)) roadLanes.Add(lane);
-                    }
-                }
-                if (roadLanes.Count == 0) continue;
-
-                if (entry.Value.HasNetCondition)
-                {
-                    if (EntityManager.HasComponent<NetCondition>(entry.Key))
-                        EntityManager.SetComponentData(entry.Key, entry.Value.NetCondition);
-                    else
-                        EntityManager.AddComponentData(entry.Key, entry.Value.NetCondition);
-                    netConditionsRestored++;
-                }
-
-                bool hasInitializedBatch = false;
-                foreach (Entity lane in roadLanes)
-                {
-                    Entity owner = EntityManager.GetComponentData<Owner>(lane).m_Owner;
-                    bool restored = false;
-                    LaneCondition condition = default;
-                    Lane laneData = default;
-                    if (EntityManager.HasComponent<Lane>(lane))
-                    {
-                        laneData = EntityManager.GetComponentData<Lane>(lane);
-                        if (entry.Value.LaneConditionsByOwner.TryGetValue(owner, out Dictionary<Lane, LaneCondition> conditions) &&
-                            conditions.TryGetValue(laneData, out condition))
-                        {
-                            restored = true;
-                            MarkExactLaneSnapshotUsed(entry.Value, owner, laneData);
-                        }
-                        else if (TryFindNearestLaneWearSnapshot(entry.Value, owner, lane, out LaneWearSnapshot snapshot))
-                        {
-                            condition = snapshot.Condition;
-                            snapshot.Used = true;
-                            restored = true;
-                        }
-                    }
-
-                    if (restored)
-                    {
-                        if (EntityManager.HasComponent<LaneCondition>(lane))
-                            EntityManager.SetComponentData(lane, condition);
-                        else
-                            EntityManager.AddComponentData(lane, condition);
-                        laneConditionsRestored++;
-                    }
-
-                    if (EntityManager.HasBuffer<MeshBatch>(lane) &&
-                        EntityManager.GetBuffer<MeshBatch>(lane, true).Length > 0)
-                        hasInitializedBatch = true;
-
-                    // Reassert the renderer event after the final lane set is
-                    // available. The condition values themselves are restored
-                    // above, not recalculated.
-                    EnsureComponent<Updated>(lane);
-                    EnsureComponent<BatchesUpdated>(lane);
-                }
-
-                if (!hasInitializedBatch) continue;
-                entry.Value.BatchRebuildRequested = true;
-                entry.Value.RebuiltLaneCount = roadLanes.Count;
-                roadsRequested++;
-                lanesRequested += roadLanes.Count;
-            }
-
-            if (roadsRequested > 0)
-            {
-                Mod.Log.InfoFormat("Road wear batch rebuild requested after final network composition: roads={0}, lanes={1}, laneConditionsRestored={2}, netConditionsRestored={3}",
-                    roadsRequested, lanesRequested, laneConditionsRestored, netConditionsRestored);
-            }
-        }
-
-        private static void MarkExactLaneSnapshotUsed(PendingRoadWearRefresh pending, Entity owner, Lane lane)
-        {
-            if (!pending.LaneSnapshotsByOwner.TryGetValue(owner, out List<LaneWearSnapshot> snapshots)) return;
-            foreach (LaneWearSnapshot snapshot in snapshots)
-            {
-                if (!snapshot.Used && snapshot.Lane.Equals(lane))
-                {
-                    snapshot.Used = true;
-                    return;
-                }
-            }
-        }
-
-        private bool TryFindNearestLaneWearSnapshot(PendingRoadWearRefresh pending, Entity owner, Entity lane,
-            out LaneWearSnapshot bestSnapshot)
-        {
-            bestSnapshot = null;
-            if (!pending.LaneSnapshotsByOwner.TryGetValue(owner, out List<LaneWearSnapshot> snapshots) ||
-                !EntityManager.HasComponent<Curve>(lane))
-                return false;
-
-            Curve currentCurve = EntityManager.GetComponentData<Curve>(lane);
-            Entity currentPrefab = EntityManager.HasComponent<PrefabRef>(lane)
-                ? EntityManager.GetComponentData<PrefabRef>(lane).m_Prefab
-                : Entity.Null;
-            float bestScore = float.MaxValue;
-            foreach (LaneWearSnapshot snapshot in snapshots)
-            {
-                if (snapshot.Used) continue;
-                float direct = math.distance(snapshot.Curve.m_Bezier.a, currentCurve.m_Bezier.a) +
-                    math.distance(snapshot.Curve.m_Bezier.d, currentCurve.m_Bezier.d);
-                float reverse = math.distance(snapshot.Curve.m_Bezier.a, currentCurve.m_Bezier.d) +
-                    math.distance(snapshot.Curve.m_Bezier.d, currentCurve.m_Bezier.a);
-                float score = math.min(direct, reverse);
-                if (snapshot.Prefab != Entity.Null && snapshot.Prefab != currentPrefab)
-                    score += 1000f;
-                if (score < bestScore)
-                {
-                    bestScore = score;
-                    bestSnapshot = snapshot;
-                }
-            }
-            return bestSnapshot != null;
-        }
-
-        private void EnsureComponent<T>(Entity entity) where T : unmanaged, IComponentData
-        {
-            if (!EntityManager.HasComponent<T>(entity)) EntityManager.AddComponent<T>(entity);
-        }
-
         private static Colossal.Hash128 CreateRuntimeGuid(string value)
         {
             Colossal.Hash128 guid = default;
@@ -3615,22 +2445,6 @@ namespace AutomaticTextureReplacer
 
     }
 
-    public sealed partial class RoadWearRefreshSystem : GameSystemBase
-    {
-        private RoadReplacementSystem m_RoadReplacementSystem;
-
-        protected override void OnCreate()
-        {
-            base.OnCreate();
-            m_RoadReplacementSystem = World.GetOrCreateSystemManaged<RoadReplacementSystem>();
-        }
-
-        protected override void OnUpdate()
-        {
-            m_RoadReplacementSystem.RebuildReadyRoadWearCompositions();
-        }
-    }
-
     /// <summary>
     /// Commits replacement network definitions through the same ApplyNetSystem
     /// used by the game tools. RoadReplacementSystem creates definitions late
@@ -3641,6 +2455,7 @@ namespace AutomaticTextureReplacer
     public sealed partial class RoadReplacementCommitSystem : GameSystemBase
     {
         private EntityQuery m_TemporaryEdgeQuery;
+        private RoadReplacementSystem m_RoadReplacementSystem;
         private ApplyNetSystem m_ApplyNetSystem;
         private ToolOutputBarrier m_ToolOutputBarrier;
 
@@ -3650,96 +2465,36 @@ namespace AutomaticTextureReplacer
             m_TemporaryEdgeQuery = GetEntityQuery(
                 ComponentType.ReadOnly<Temp>(),
                 ComponentType.ReadOnly<Edge>());
+            m_RoadReplacementSystem = World.GetOrCreateSystemManaged<RoadReplacementSystem>();
             m_ApplyNetSystem = World.GetOrCreateSystemManaged<ApplyNetSystem>();
             m_ToolOutputBarrier = World.GetOrCreateSystemManaged<ToolOutputBarrier>();
         }
 
         protected override void OnUpdate()
         {
+            if (!m_RoadReplacementSystem.HasPendingNetworkApply)
+                return;
+
             using NativeArray<Entity> temporaryEdges =
                 m_TemporaryEdgeQuery.ToEntityArray(Allocator.Temp);
             if (temporaryEdges.Length == 0)
-                return;
-
-            var pendingOriginals = new List<Entity>();
-            foreach (Entity temporaryEdge in temporaryEdges)
-            {
-                Temp temporary = EntityManager.GetComponentData<Temp>(temporaryEdge);
-                Entity original = temporary.m_Original;
-                if (original != Entity.Null &&
-                    EntityManager.Exists(original) &&
-                    EntityManager.HasComponent<RoadReplacementPending>(original))
-                {
-                    pendingOriginals.Add(original);
-                }
-            }
-
-            if (pendingOriginals.Count == 0)
                 return;
 
             // ApplyNetSystem consumes all linked temporary nodes, edges and
             // lanes, not just the root edge. That is what transfers the
             // original LaneCondition to the rebuilt lane entities.
             m_ApplyNetSystem.Update();
+            // ApplyNetSystem writes through ToolOutputBarrier. Play that
+            // buffer now, before rendering can observe the temporary network.
+            // SafeCommandBufferSystem locks itself after Update(), so reopen
+            // it for the regular ToolOutput/ClearTool lifecycle in this frame.
             m_ToolOutputBarrier.Update();
-            // SafeCommandBufferSystem intentionally forbids creating another
-            // buffer after Update(). ToolOutputSystem still runs the normal
-            // ClearTool/ApplyTool dispatch later in this same ToolUpdate, so
-            // reopen the barrier for that regular lifecycle. The earlier
-            // playback remains committed and no temporary road entities are
-            // left for ToolClearSystem to remove.
             m_ToolOutputBarrier.AllowUsage();
-
-            int committedRoots = 0;
-            foreach (Entity original in pendingOriginals.Distinct())
-            {
-                if (EntityManager.Exists(original) &&
-                    EntityManager.HasComponent<RoadReplacementPending>(original))
-                {
-                    EntityManager.RemoveComponent<RoadReplacementPending>(original);
-                    committedRoots++;
-                }
-            }
-
+            m_RoadReplacementSystem.CompleteNetworkApply();
             Mod.Log.InfoFormat(
-                "Road replacement network apply committed: roadRoots={0}",
-                committedRoots);
+                "Road replacement network apply committed: temporaryEdges={0}",
+                temporaryEdges.Length);
         }
     }
 
-    public sealed partial class RoadWearFinalizeSystem : GameSystemBase
-    {
-        private RoadReplacementSystem m_RoadReplacementSystem;
-
-        protected override void OnCreate()
-        {
-            base.OnCreate();
-            m_RoadReplacementSystem = World.GetOrCreateSystemManaged<RoadReplacementSystem>();
-        }
-
-        protected override void OnUpdate()
-        {
-            m_RoadReplacementSystem.RefreshLaneWearAfterNativeRebuild();
-        }
-    }
-
-    public sealed partial class RoadWearBatchUploadSystem : GameSystemBase
-    {
-        private RoadReplacementSystem m_RoadReplacementSystem;
-
-        protected override void OnCreate()
-        {
-            base.OnCreate();
-            m_RoadReplacementSystem = World.GetOrCreateSystemManaged<RoadReplacementSystem>();
-        }
-
-        protected override void OnUpdate()
-        {
-            // BatchManagerSystem has now finished the managed-material and
-            // native-group hand-off for the rebuilt lane batches. BatchData-
-            // System follows this system and will upload unchanged
-            // LaneCondition wear into those final instances.
-            m_RoadReplacementSystem.CompletePendingRoadWearBatchRefresh();
-        }
-    }
 }

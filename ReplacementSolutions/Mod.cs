@@ -62,26 +62,9 @@ namespace AutomaticTextureReplacer
             }
 
             updateSystem.UpdateAt<ReplacementSolutionsUISystem>(SystemUpdatePhase.UIUpdate);
-            // TEMP diagnostic: Small Road texture-layer inventory, re-enable only when needed.
-            // updateSystem.UpdateAt<SmallRoadPrefabDumpSystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateBefore<SurfaceReplacementSystem, ToolOutputBarrier>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<RoadReplacementCommitSystem, ToolOutputSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);
-            // Road replacement changes the network prefab before the normal
-            // composition/lane pipeline.  Reassert the road update before
-            // CompositionSelectSystem.  Tire-mark upload is registered in
-            // Rendering, after the native lane batches have been rebuilt.
-            updateSystem.UpdateBefore<RoadWearRefreshSystem, CompositionSelectSystem>(SystemUpdatePhase.Modification3);
-            // Modification4B and Modification5 can still replace/recreate
-            // lane entities. Mark the final lane set only after the last
-            // network modification barrier, otherwise the markers land on
-            // lanes that are discarded before PreCulling.
-            updateSystem.UpdateAfter<RoadWearFinalizeSystem, ModificationBarrier5>(SystemUpdatePhase.Modification5);
-            // ManagedBatchSystem and BatchManagerSystem can create or replace
-            // the renderer material groups for the new road prefabs. The
-            // final wear-property refresh must come after that work too.
-            updateSystem.UpdateAfter<RoadWearBatchUploadSystem, BatchManagerSystem>(SystemUpdatePhase.Rendering);
-            updateSystem.UpdateBefore<RoadWearBatchUploadSystem, BatchDataSystem>(SystemUpdatePhase.Rendering);
             updateSystem.UpdateBefore<NewBuildingSurfaceReplacementSystem, GenerateAreasSystem>(SystemUpdatePhase.Modification1);
         }
 
