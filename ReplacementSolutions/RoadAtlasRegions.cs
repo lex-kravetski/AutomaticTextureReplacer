@@ -29,12 +29,13 @@ namespace AutomaticTextureReplacer
         public string ColorTextureProperty { get; }
         public string NormalTextureProperty { get; }
         public string MaskTextureProperty { get; }
+        public bool IsStandaloneMaterialRegion { get; }
 
         public RoadAtlasRegion(string id, string name, int x, int y, int width, int height = 0,
             bool usesFullTextureHeight = false, RoadAtlasScaleMode scaleMode = RoadAtlasScaleMode.SurfacePrefab,
             int bleedLeft = 0, int bleedRight = 0, int bleedTop = 0, int bleedBottom = 0,
             string colorTextureProperty = "_BaseColorMap", string normalTextureProperty = "_NormalMap",
-            string maskTextureProperty = "_MaskMap")
+            string maskTextureProperty = "_MaskMap", bool isStandaloneMaterialRegion = false)
         {
             Id = id;
             Name = name;
@@ -51,6 +52,7 @@ namespace AutomaticTextureReplacer
             ColorTextureProperty = colorTextureProperty;
             NormalTextureProperty = normalTextureProperty;
             MaskTextureProperty = maskTextureProperty;
+            IsStandaloneMaterialRegion = isStandaloneMaterialRegion;
         }
 
         public int GetHeight(int textureHeight) => UsesFullTextureHeight ? textureHeight : Height;
@@ -107,15 +109,44 @@ namespace AutomaticTextureReplacer
                 scaleMode: RoadAtlasScaleMode.FitRegionWidth,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap"),
-            new RoadAtlasRegion("inner-curb", "Inner curb", 575, 0, 33, usesFullTextureHeight: true,
-                bleedLeft: 29, bleedRight: 27),
             new RoadAtlasRegion("sidewalk", "Sidewalk", 635, 0, 884, usesFullTextureHeight: true,
                 scaleMode: RoadAtlasScaleMode.FitRegionWidth),
+            // Grass is not a RoadEU atlas strip. It is a separate network
+            // material, identified by the RoadGrass source material and using
+            // the same worldspace slots as the roadway.
+            new RoadAtlasRegion("grass", "Grass", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+            new RoadAtlasRegion("inner-curb", "Curb", 575, 0, 33, usesFullTextureHeight: true,
+                bleedLeft: 29, bleedRight: 27),
             new RoadAtlasRegion("outer-curb", "Outer curb", 1551, 0, 27, usesFullTextureHeight: true,
                 bleedLeft: 33, bleedRight: 38),
             new RoadAtlasRegion("median", "Median", 1664, 63, 83, 448,
                 bleedLeft: 48, bleedRight: 76, bleedTop: 59, bleedBottom: 385),
         };
+
+        public static bool IsSelectableRoadRegion(RoadAtlasRegion region)
+        {
+            return region != null && region.Id != "outer-curb";
+        }
+
+        public static IEnumerable<RoadAtlasRegion> SelectableRoadRegions()
+        {
+            string[] order = { "roadway", "sidewalk", "grass", "inner-curb", "median" };
+            foreach (string id in order)
+            {
+                RoadAtlasRegion region = RoadEu.FirstOrDefault(item => item.Id == id);
+                if (IsSelectableRoadRegion(region)) yield return region;
+            }
+        }
+
+        public static string GetReplacementSourceRegionId(string destinationRegionId)
+        {
+            // RoadEU has two physical curb strips, but the replacement rule
+            // exposes one curb surface. The inner-curb source is written to
+            // both the inner- and outer-curb atlas positions.
+            return destinationRegionId == "outer-curb" ? "inner-curb" : destinationRegionId;
+        }
     }
 
     internal static class RoadTextureSourceRegistry

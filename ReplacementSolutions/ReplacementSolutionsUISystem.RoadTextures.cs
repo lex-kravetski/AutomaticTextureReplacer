@@ -260,7 +260,8 @@ namespace AutomaticTextureReplacer
             foreach (KeyValuePair<string, string> replacement in rule.roadAreaReplacements ?? new Dictionary<string, string>())
             {
                 if (string.IsNullOrWhiteSpace(replacement.Value)) continue;
-                RoadAtlasRegion region = RoadAtlasRegions.RoadEu.FirstOrDefault(item => item.Id == replacement.Key);
+                string sourceRegionId = RoadAtlasRegions.GetReplacementSourceRegionId(replacement.Key);
+                RoadAtlasRegion region = RoadAtlasRegions.RoadEu.FirstOrDefault(item => item.Id == sourceRegionId);
                 if (region == null)
                 {
                     /* Mod.Log.WarnFormat("Road texture replacement region is not defined: area='{0}'", replacement.Key) */;
@@ -278,7 +279,7 @@ namespace AutomaticTextureReplacer
                 Material replacementMaterial = replacementInfo.RenderedArea.m_Material != null
                     ? replacementInfo.RenderedArea.m_Material
                     : replacementInfo.RuntimeMaterial;
-                RoadTextureSourceRegistry.RegisterMaterialParameters(rule.id, region.Id,
+                RoadTextureSourceRegistry.RegisterMaterialParameters(rule.id, sourceRegionId,
                     CaptureRoadSurfaceMaterialParameters(replacementInfo.RenderedArea, replacementMaterial));
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", colorProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", normalProperty);
@@ -330,6 +331,11 @@ namespace AutomaticTextureReplacer
             CaptureOptionalMaterialFloat(parameters, material, "_Specular");
             CaptureOptionalMaterialFloat(parameters, material, "_IOR");
             CaptureOptionalMaterialFloat(parameters, material, "_Reflectance");
+            // RoadGrass uses this scalar in the same worldspace material path
+            // as the roadway. Preserve it from the selected replacement so a
+            // replacement does not inherit the built-in grass scale/tint
+            // combination that can make the result appear nearly black.
+            CaptureOptionalMaterialFloat(parameters, material, "_WorldspaceUVScale");
             return parameters;
         }
 

@@ -95,6 +95,8 @@ namespace AutomaticTextureReplacer
         private bool m_RoadCatalogBuildCompleted;
         private bool m_RoadStartupTexturePreGenerationScheduled;
         private readonly Dictionary<string, TextureAsset> m_RoadDefiningTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
+        private TextureAsset m_RoadGrassDefiningTexture;
+        private Texture m_RoadGrassPreviewTexture;
         private readonly Dictionary<int, RoadTextureGenerationState> m_RoadTextureGenerationStates = new Dictionary<int, RoadTextureGenerationState>();
         private readonly HashSet<int> m_PendingRoadReplacementRules = new HashSet<int>();
         private readonly object m_RoadTextureGenerationLock = new object();
@@ -797,12 +799,16 @@ namespace AutomaticTextureReplacer
                     string icon = ImageSystem.GetIcon(prefab);
                     if (string.IsNullOrWhiteSpace(icon)) icon = ImageSystem.GetThumbnail(prefab);
                     m_RoadDefiningTextures.Clear();
+                    m_RoadGrassDefiningTexture = null;
+                    m_RoadGrassPreviewTexture = null;
                     if (!TryFindRoadDefiningTextures(prefab, new HashSet<NetSectionPrefab>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
                         return "[]";
                     TextureAsset baseColor = m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out TextureAsset foundBaseColor) ? foundBaseColor : null;
                     var areaEntries = new List<Dictionary<string, string>>();
                     Texture2D sourceTexture = null;
                     bool loadedSource = false;
+                    Texture2D grassTexture = null;
+                    bool loadedGrass = false;
                     try
                     {
                         if (baseColor != null)
@@ -810,10 +816,20 @@ namespace AutomaticTextureReplacer
                             sourceTexture = baseColor.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
                             loadedSource = true;
                         }
-                        foreach (RoadAtlasRegion region in RoadAtlasRegions.RoadEu)
+                        if (m_RoadGrassDefiningTexture != null)
                         {
-                            string thumbnail = sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 128);
-                            string tooltipThumbnail = sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 384, cropToMaximumSquare: true);
+                            grassTexture = m_RoadGrassDefiningTexture.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
+                            loadedGrass = true;
+                        }
+                        Texture grassPreviewSource = grassTexture ?? m_RoadGrassPreviewTexture ?? FindLoadedRoadGrassTexture();
+                        foreach (RoadAtlasRegion region in RoadAtlasRegions.SelectableRoadRegions())
+                        {
+                            string thumbnail = region.IsStandaloneMaterialRegion
+                                ? CaptureTexturePreview(grassPreviewSource, 128)
+                                : sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 128);
+                            string tooltipThumbnail = region.IsStandaloneMaterialRegion
+                                ? CaptureTexturePreview(grassPreviewSource, 384)
+                                : sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 384, cropToMaximumSquare: true);
                             areaEntries.Add(new Dictionary<string, string>
                             {
                                 ["id"] = region.Id,
@@ -835,9 +851,10 @@ namespace AutomaticTextureReplacer
                     finally
                     {
                         if (loadedSource) baseColor.Unload();
+                        if (loadedGrass) m_RoadGrassDefiningTexture.Unload();
                     }
                     if (areaEntries.Count == 0)
-                        foreach (RoadAtlasRegion region in RoadAtlasRegions.RoadEu)
+                        foreach (RoadAtlasRegion region in RoadAtlasRegions.SelectableRoadRegions())
                             areaEntries.Add(new Dictionary<string, string>
                             {
                                 ["id"] = region.Id,
@@ -895,9 +912,17 @@ namespace AutomaticTextureReplacer
                     {
                         surface.LoadProperties(false);
                         loaded = true;
-                        foreach (KeyValuePair<string, TextureAsset> texture in surface.textures)
+                        Material template = surface.GetTemplateMaterial();
+                        bool grassNamed = IsGrassNamedForCatalog(piece.name) || IsGrassNamedForCatalog(surface.name) ||
+                            IsGrassNamedForCatalog(template?.name);
+                        if (grassNamed && template != null && template.HasProperty("_WorldspaceAlbedo"))
+                            m_RoadGrassPreviewTexture = template.GetTexture("_WorldspaceAlbedo");
+                        foreach (KeyValuePair<string, TextureAsset> texture in surface.textures ??
+                            new Dictionary<string, TextureAsset>(StringComparer.Ordinal))
                         {
                             if (texture.Value == null) continue;
+                            if (grassNamed && string.Equals(texture.Key, "_WorldspaceAlbedo", StringComparison.Ordinal))
+                                m_RoadGrassDefiningTexture = texture.Value;
                             RoadAtlasTextureLayer layer = RoadAtlasRegions.RoadEuTextureLayers.FirstOrDefault(candidate =>
                                 string.Equals(candidate.MaterialProperty, texture.Key, StringComparison.Ordinal) &&
                                 string.Equals(candidate.TextureAssetName, texture.Value.name, StringComparison.Ordinal));
@@ -912,6 +937,32 @@ namespace AutomaticTextureReplacer
                 }
             }
             return m_RoadDefiningTextures.ContainsKey("_BaseColorMap");
+        }
+
+        private static bool IsGrassNamedForCatalog(string name)
+        {
+            return !string.IsNullOrWhiteSpace(name) &&
+                (name.IndexOf("grass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 name.IndexOf("lawn", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 name.IndexOf("turf", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private static Texture FindLoadedRoadGrassTexture()
+        {
+            foreach (Material material in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                if (material == null || material.shader == null ||
+                    !string.Equals(material.shader.name, "BH/NetCompositionMeshLitShader", StringComparison.Ordinal))
+                    continue;
+                string name = material.name ?? string.Empty;
+                if (name.StartsWith("Batch (", StringComparison.Ordinal) && name.EndsWith(")", StringComparison.Ordinal))
+                    name = name.Substring(7, name.Length - 8);
+                if (!name.StartsWith("RoadGrass_", StringComparison.OrdinalIgnoreCase) ||
+                    !material.HasProperty("_WorldspaceAlbedo")) continue;
+                Texture texture = material.GetTexture("_WorldspaceAlbedo");
+                if (texture != null) return texture;
+            }
+            return null;
         }
 
         private static string CaptureRoadRegionPreview(Texture source, RoadAtlasRegion region, int size, bool cropToMaximumSquare = false)
@@ -939,6 +990,38 @@ namespace AutomaticTextureReplacer
             {
                 /* Mod.Log.Warn(exception, "Could not crop a road atlas region preview: " + region.Name) */;
                 return null;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (readback != null) UnityEngine.Object.Destroy(readback);
+                if (target != null) RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        private static string CaptureTexturePreview(Texture source, int size)
+        {
+            if (source == null || source.width <= 0 || source.height <= 0 || size <= 0)
+                return "Media/Placeholder.svg";
+            int cropSide = Math.Min(source.width, source.height);
+            RenderTexture target = null;
+            Texture2D readback = null;
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                target = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                Vector2 scale = new Vector2((float)cropSide / source.width, (float)cropSide / source.height);
+                Vector2 offset = new Vector2(0f, 1f - (float)cropSide / source.height);
+                Graphics.Blit(source, target, scale, offset);
+                RenderTexture.active = target;
+                readback = new Texture2D(size, size, TextureFormat.RGBA32, false, false);
+                readback.ReadPixels(new Rect(0, 0, size, size), 0, 0, false);
+                readback.Apply(false, false);
+                return "data:image/png;base64," + Convert.ToBase64String(readback.EncodeToPNG());
+            }
+            catch (Exception)
+            {
+                return "Media/Placeholder.svg";
             }
             finally
             {

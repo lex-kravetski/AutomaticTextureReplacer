@@ -1581,6 +1581,7 @@ namespace AutomaticTextureReplacer
                         float u = coordinate.x;
                         foreach (RoadAtlasRegion region in RoadAtlasRegions.RoadEu)
                         {
+                            if (region.IsStandaloneMaterialRegion) continue;
                             if (!HorizontalUvCoordinateIsInRegion(u, region)) continue;
                             if (region.Id == "roadway") regions.Add("roadway");
                             else if (region.Id == "inner-curb" || region.Id == "sidewalk" || region.Id == "outer-curb")
@@ -2070,24 +2071,26 @@ namespace AutomaticTextureReplacer
             {
                 surface.LoadProperties(useVT: false);
                 loadedSurface = true;
-                if (surface.textures == null) return regions;
 
                 Material template = surface.GetTemplateMaterial();
                 if (template?.shader == null || template.shader.name != RoadSurfaceShaderName) return regions;
 
-                bool hasRoadEuAtlas = surface.textures.TryGetValue("_BaseColorMap", out TextureAsset baseColor) &&
+                bool hasRoadEuAtlas = surface.textures != null && surface.textures.TryGetValue("_BaseColorMap", out TextureAsset baseColor) &&
                     baseColor != null && baseColor.name.StartsWith(RoadAtlasRegions.DefiningTexturePrefix, StringComparison.Ordinal);
-                bool hasRoadEuWorldspaceAlbedo = surface.textures.TryGetValue("_WorldspaceAlbedo", out TextureAsset worldspaceAlbedo) &&
+                bool hasRoadEuWorldspaceAlbedo = surface.textures != null && surface.textures.TryGetValue("_WorldspaceAlbedo", out TextureAsset worldspaceAlbedo) &&
                     worldspaceAlbedo != null && worldspaceAlbedo.name.StartsWith("RoadEUWorldspace_BaseColor_", StringComparison.Ordinal);
-                bool hasRoadEuWorldspaceNormal = surface.textures.TryGetValue("_WorldspaceNormalMap", out TextureAsset worldspaceNormal) &&
+                bool hasRoadEuWorldspaceNormal = surface.textures != null && surface.textures.TryGetValue("_WorldspaceNormalMap", out TextureAsset worldspaceNormal) &&
                     worldspaceNormal != null && worldspaceNormal.name.StartsWith("RoadEUWorldspace_Normal_", StringComparison.Ordinal);
                 bool isRoadwayMaterial = hasRoadEuWorldspaceAlbedo && hasRoadEuWorldspaceNormal;
-                if (!hasRoadEuAtlas && !isRoadwayMaterial) return regions;
+                bool isRoadGrassMaterial = IsRoadGrassMaterial(template, surface);
+                if (!hasRoadEuAtlas && !isRoadwayMaterial && !isRoadGrassMaterial) return regions;
 
                 // Match Enhanced Graphics: the road shader plus the original RoadEU worldspace
                 // albedo and normal identify roadway materials independently of BaseColorMap.
                 if (isRoadwayMaterial)
                     regions.Add("roadway");
+                if (isRoadGrassMaterial)
+                    regions.Add("grass");
                 if (hasRoadEuAtlas && hasUvRegions && uvRegions != null && uvRegions.Contains("sidewalk"))
                     regions.Add("sidewalk");
                 if (hasRoadEuAtlas && hasUvRegions && uvRegions != null && uvRegions.Contains("median"))
@@ -2110,6 +2113,28 @@ namespace AutomaticTextureReplacer
             }
         }
 
+        private static bool IsRoadGrassMaterial(Material material, SurfaceAsset surface)
+        {
+            if (material == null || material.shader == null ||
+                !string.Equals(material.shader.name, RoadSurfaceShaderName, StringComparison.Ordinal))
+                return false;
+
+            string name = material.name ?? string.Empty;
+            if (name.StartsWith("Batch (", StringComparison.Ordinal) && name.EndsWith(")", StringComparison.Ordinal))
+                name = name.Substring(7, name.Length - 8);
+            bool hasGrassMaterialName = name.StartsWith("RoadGrass_", StringComparison.OrdinalIgnoreCase);
+            bool hasWorldspaceProperties = material.HasProperty("_WorldspaceAlbedo") &&
+                material.HasProperty("_WorldspaceNormalMap") && material.HasProperty("_WorldspaceMaskMap");
+            if (hasGrassMaterialName && hasWorldspaceProperties) return true;
+
+            if (surface?.textures == null || !hasWorldspaceProperties) return false;
+            bool hasGrassColor = surface.textures.TryGetValue("_WorldspaceAlbedo", out TextureAsset color) &&
+                color != null && color.name.StartsWith("Grass01_BaseColor", StringComparison.OrdinalIgnoreCase);
+            bool hasGrassNormal = surface.textures.TryGetValue("_WorldspaceNormalMap", out TextureAsset normal) &&
+                normal != null && normal.name.StartsWith("Grass01_Normal", StringComparison.OrdinalIgnoreCase);
+            return hasGrassColor && hasGrassNormal;
+        }
+
         private SurfaceAsset GetOrCreateReplacementMaterial(int ruleId, RulePrefabCache cache, SurfaceAsset source,
             IReadOnlyCollection<string> regionIds)
         {
@@ -2123,7 +2148,9 @@ namespace AutomaticTextureReplacer
             {
                 source.LoadProperties(useVT: false);
                 loaded = true;
-                var textures = source.textures.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
+                var textures = source.textures == null
+                    ? new Dictionary<string, TextureAsset>(StringComparer.Ordinal)
+                    : source.textures.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
                 var floats = source.floats.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
                 var vectors = source.vectors.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
                 var colors = source.colors.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
@@ -2161,6 +2188,13 @@ namespace AutomaticTextureReplacer
                         "RoadEU_Normal_", false, ref changedMaps);
                     ReplaceStandardRoadMap(textures, ruleId, cache, "_MaskMap",
                         "RoadEU_MaskMap_", false, ref changedMaps);
+                }
+                if (regionIds.Contains("grass"))
+                {
+                    Material sourceTemplate = source.GetTemplateMaterial();
+                    ReplaceWorldspaceRoadMap(textures, sourceTemplate, ruleId, cache, "_WorldspaceAlbedo", true, ref changedMaps);
+                    ReplaceWorldspaceRoadMap(textures, sourceTemplate, ruleId, cache, "_WorldspaceNormalMap", false, ref changedMaps);
+                    ReplaceWorldspaceRoadMap(textures, sourceTemplate, ruleId, cache, "_WorldspaceMaskMap", false, ref changedMaps);
                 }
                 if (cachedMaterial != null)
                 {
@@ -2242,6 +2276,20 @@ namespace AutomaticTextureReplacer
             return changed;
         }
 
+        private void ReplaceWorldspaceRoadMap(Dictionary<string, TextureAsset> textures, Material sourceTemplate,
+            int ruleId, RulePrefabCache cache, string property, bool isSrgb, ref int changedMaps)
+        {
+            textures.TryGetValue(property, out TextureAsset original);
+            if (original == null && (sourceTemplate == null || !sourceTemplate.HasProperty(property))) return;
+            if (!RoadTextureSourceRegistry.TryGet(ruleId, "grass", property, out _, out _)) return;
+
+            var layer = new RoadAtlasTextureLayer(property, original?.name ?? property, isSrgb);
+            TextureAsset replacement = GetOrCreateCapturedTexture(ruleId, cache, "grass", property, layer);
+            if (replacement == null) return;
+            textures[property] = replacement;
+            changedMaps++;
+        }
+
         private static bool TryGetReplacementNormalKeywords(int ruleId, IReadOnlyCollection<string> regionIds,
             out string[] keywords, out string sourceDescription)
         {
@@ -2249,7 +2297,8 @@ namespace AutomaticTextureReplacer
             foreach (string region in regionIds)
             {
                 string property = region == "roadway" ? "_WorldspaceNormalMap" :
-                    region == "sidewalk" ? "_NormalMap" : null;
+                    region == "sidewalk" ? "_NormalMap" :
+                    region == "grass" ? "_WorldspaceNormalMap" : null;
                 if (property == null || !RoadTextureSourceRegistry.TryGet(ruleId, region, property,
                         out _, out _, out string[] capturedKeywords)) continue;
                 candidates.Add((region, capturedKeywords));
@@ -2305,7 +2354,8 @@ namespace AutomaticTextureReplacer
                          candidate.Id == "inner-curb" || candidate.Id == "sidewalk" || candidate.Id == "outer-curb" || candidate.Id == "median"))
             {
                 string destination = region.GetDestinationProperty(property);
-                if (!RoadTextureSourceRegistry.TryGet(ruleId, region.Id, destination,
+                string sourceRegionId = RoadAtlasRegions.GetReplacementSourceRegionId(region.Id);
+                if (!RoadTextureSourceRegistry.TryGet(ruleId, sourceRegionId, destination,
                         out TextureAsset targetAsset, out Texture targetTexture))
                     continue;
                 replacements.Add((region, targetAsset, targetTexture));
