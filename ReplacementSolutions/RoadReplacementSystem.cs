@@ -38,6 +38,8 @@ namespace AutomaticTextureReplacer
             public ReplacementTiming Timing;
             public string Origin;
             public long QueuedAtTimestamp;
+            public bool DiagnosticContinue;
+            public bool DiagnosticApplyStart;
         }
 
         private sealed class PrefabCloneSample
@@ -113,8 +115,28 @@ namespace AutomaticTextureReplacer
             public Task RuntimeAssetDatabaseUnregistration;
         }
 
+        private sealed class DiagnosticBuildState
+        {
+            public RoadTextureRule Rule;
+            public HashSet<Entity> OnlyRoads;
+            public ReplacementTiming Timing;
+            public HashSet<Entity> SourceRoadsInUse;
+            public Dictionary<Entity, Entity> SourceRoadByCurrentPrefab;
+            public RulePrefabCache Cache;
+            public Dictionary<Entity, Entity> ReplacementPieces;
+        }
+
         private static readonly object s_RequestLock = new object();
         private static readonly Queue<Request> s_Requests = new Queue<Request>();
+        private static bool s_DiagnosticActive;
+        private static bool s_DiagnosticDispatchAllowed;
+        private static bool s_DiagnosticDefinitionDispatchAllowed;
+        private static bool s_DiagnosticApplyAllowed;
+        private static bool s_DiagnosticCompleted;
+        private static bool s_DiagnosticPrepared;
+        private static bool s_DiagnosticApplyStarted;
+        private static string s_DiagnosticRuleId;
+        private static string s_DiagnosticPhase = "Replace";
 
         private readonly Dictionary<int, RulePrefabCache> m_ReplacementCachesByRule = new Dictionary<int, RulePrefabCache>();
         private readonly List<RulePrefabCache> m_RetiredReplacementCaches = new List<RulePrefabCache>();
@@ -122,6 +144,12 @@ namespace AutomaticTextureReplacer
         private bool m_RuntimePrefabsPendingUpdate;
         private bool m_NetworkApplyRequested;
         private readonly HashSet<Entity> m_PendingDefinitionUpdates = new HashSet<Entity>();
+        private readonly Dictionary<Entity, Entity> m_DiagnosticRoadReplacements = new Dictionary<Entity, Entity>();
+        private bool m_DiagnosticDefinitionsQueued;
+        private DiagnosticBuildState m_DiagnosticBuildState;
+        private RoadTextureRule m_DiagnosticPreparedRule;
+        private Dictionary<Entity, Entity> m_DiagnosticPreparedRoads;
+        private Dictionary<Entity, Entity> m_DiagnosticPreparedSourceRoadByCurrentPrefab;
         private bool m_RoadBuilderWarmupCompleted;
         private EntityQuery m_RoadPrefabQuery;
         private EntityQuery m_RoadInstanceQuery;
@@ -134,6 +162,130 @@ namespace AutomaticTextureReplacer
         public static void QueueReplacement(string ruleId, string rulesJson)
         {
             QueueReplacementInternal(ruleId, rulesJson, "external-trigger");
+        }
+
+        public static string AdvanceDiagnosticReplacement(string ruleId, string rulesJson)
+        {
+            lock (s_RequestLock)
+            {
+                bool differentRule = !string.Equals(s_DiagnosticRuleId, ruleId ?? string.Empty, StringComparison.Ordinal);
+                bool startNew = !s_DiagnosticActive || differentRule;
+                if (startNew)
+                {
+                    s_DiagnosticActive = true;
+                    s_DiagnosticDispatchAllowed = false;
+                    s_DiagnosticDefinitionDispatchAllowed = false;
+                    s_DiagnosticApplyAllowed = false;
+                    s_DiagnosticCompleted = false;
+                    s_DiagnosticPrepared = false;
+                    s_DiagnosticApplyStarted = false;
+                    s_DiagnosticRuleId = ruleId ?? string.Empty;
+                    SetDiagnosticPhase("Prep");
+                    s_Requests.Enqueue(new Request
+                    {
+                        RuleId = s_DiagnosticRuleId,
+                        RulesJson = rulesJson ?? "[]",
+                        Timing = new ReplacementTiming("diagnostic-replace"),
+                        Origin = "diagnostic-replace",
+                        QueuedAtTimestamp = Stopwatch.GetTimestamp(),
+                    });
+                }
+                else if (!s_DiagnosticPrepared)
+                {
+                    // Preparation is still running. Do not enqueue an apply
+                    // request against an incomplete prefab cache.
+                    return s_DiagnosticPhase;
+                }
+                else if (!s_DiagnosticApplyStarted || s_DiagnosticCompleted)
+                {
+                    s_DiagnosticApplyStarted = true;
+                    s_DiagnosticCompleted = false;
+                    // Applying a prepared rule is one transaction. Definitions
+                    // must be dispatched and committed before the next render,
+                    // otherwise the generated temporary network becomes visible
+                    // for one frame.
+                    s_DiagnosticDispatchAllowed = true;
+                    s_DiagnosticDefinitionDispatchAllowed = true;
+                    s_DiagnosticApplyAllowed = true;
+                    SetDiagnosticPhase("A1");
+                    SetDiagnosticDetail("A1 requested");
+                    s_Requests.Enqueue(new Request
+                    {
+                        RuleId = s_DiagnosticRuleId,
+                        RulesJson = rulesJson ?? "[]",
+                        Origin = "diagnostic-apply-start",
+                        DiagnosticApplyStart = true,
+                        QueuedAtTimestamp = Stopwatch.GetTimestamp(),
+                    });
+                }
+                // The apply transaction is dispatched and committed without
+                // waiting for another button press. Do not report completion
+                // before the network commit has actually happened.
+                return s_DiagnosticPhase;
+            }
+        }
+
+        public static string GetDiagnosticPhase()
+        {
+            lock (s_RequestLock)
+                return s_DiagnosticPhase;
+        }
+
+        private static bool IsDiagnosticDispatchBlocked()
+        {
+            lock (s_RequestLock)
+                return s_DiagnosticActive && !s_DiagnosticDispatchAllowed;
+        }
+
+        internal static bool IsDiagnosticApplyBlocked()
+        {
+            lock (s_RequestLock)
+                return s_DiagnosticActive && !s_DiagnosticApplyAllowed;
+        }
+
+        internal static bool IsDiagnosticActive()
+        {
+            lock (s_RequestLock)
+                return s_DiagnosticActive && !s_DiagnosticCompleted;
+        }
+
+        private static bool IsDiagnosticPreparationPending()
+        {
+            lock (s_RequestLock)
+                return s_DiagnosticActive && !s_DiagnosticPrepared;
+        }
+
+        internal static bool IsDiagnosticDispatchAllowed()
+        {
+            lock (s_RequestLock)
+                return s_DiagnosticActive && s_DiagnosticDefinitionDispatchAllowed && !s_DiagnosticCompleted;
+        }
+
+        internal static void SetDiagnosticPhase(string phase)
+        {
+            lock (s_RequestLock)
+                if (s_DiagnosticActive && !string.Equals(s_DiagnosticPhase, phase, StringComparison.Ordinal))
+                {
+                    s_DiagnosticPhase = phase;
+                    Mod.Log.InfoFormat("Road replacement diagnostic phase: {0}", phase);
+                }
+        }
+
+        internal static void SetDiagnosticDetail(string detail)
+        {
+            lock (s_RequestLock)
+                if (s_DiagnosticActive)
+                    Mod.Log.InfoFormat("Road replacement diagnostic detail: {0}", detail);
+        }
+
+        internal static void CompleteDiagnosticReplacement()
+        {
+            lock (s_RequestLock)
+            {
+                if (!s_DiagnosticActive) return;
+                s_DiagnosticCompleted = true;
+                SetDiagnosticDetail("A1 done");
+            }
         }
 
         private static void QueueReplacementInternal(string ruleId, string rulesJson, string origin, ReplacementTiming timing = null)
@@ -243,8 +395,12 @@ namespace AutomaticTextureReplacer
                     ApplyRequestedRule(request);
             }
 
-            if (Mod.Settings?.AlsoNewRoads == true)
+            if (Mod.Settings?.AlsoNewRoads == true && !IsDiagnosticPreparationPending())
                 ApplyRulesToNewRoads(Mod.Settings.RoadRulesJson);
+
+            if (IsDiagnosticDispatchAllowed() && !m_DiagnosticDefinitionsQueued &&
+                m_DiagnosticRoadReplacements.Count != 0)
+                QueueDiagnosticDefinitions();
 
             // Publish all network-definition update signals only after every
             // replacement definition from this PrefabUpdate pass has been
@@ -347,6 +503,18 @@ namespace AutomaticTextureReplacer
 
         private void ApplyRequestedRule(Request request)
         {
+            if (request.DiagnosticApplyStart)
+            {
+                ApplyPreparedDiagnosticRule();
+                return;
+            }
+
+            if (request.DiagnosticContinue)
+            {
+                ContinueDiagnosticPrefabBuild();
+                return;
+            }
+
             if (!int.TryParse(request.RuleId, out int ruleId))
             {
                 /* Mod.Log.WarnFormat("Road replacement ignored invalid rule id '{0}'", request.RuleId) */;
@@ -463,6 +631,142 @@ namespace AutomaticTextureReplacer
             return false;
         }
 
+        private void BeginDiagnosticPrefabBuild(
+            RoadTextureRule rule,
+            HashSet<Entity> onlyRoads,
+            ReplacementTiming timing,
+            HashSet<Entity> sourceRoadsInUse,
+            Dictionary<Entity, Entity> sourceRoadByCurrentPrefab,
+            RulePrefabCache cache)
+        {
+            m_DiagnosticRoadReplacements.Clear();
+            m_DiagnosticDefinitionsQueued = false;
+            Stopwatch prefabCreationTimer = Stopwatch.StartNew();
+            int registeredPrefabsBefore = cache.RegisteredPrefabs.Count;
+            Stopwatch piecePrefabCreationTimer = Stopwatch.StartNew();
+            SetDiagnosticDetail("Prep: pieces");
+            Dictionary<Entity, Entity> replacementPieces = BuildReplacementPieces(rule, sourceRoadsInUse, cache, timing);
+            piecePrefabCreationTimer.Stop();
+            timing.PiecePrefabCreationMilliseconds += piecePrefabCreationTimer.Elapsed.TotalMilliseconds;
+            prefabCreationTimer.Stop();
+            timing.PrefabCreationMilliseconds += prefabCreationTimer.Elapsed.TotalMilliseconds;
+            timing.PrefabsCreated += cache.RegisteredPrefabs.Count - registeredPrefabsBefore;
+
+            if (replacementPieces.Count == 0)
+            {
+                CompleteReplacementTiming(rule.id, timing, 0);
+                m_DiagnosticBuildState = null;
+                return;
+            }
+
+            m_DiagnosticBuildState = new DiagnosticBuildState
+            {
+                Rule = rule,
+                OnlyRoads = onlyRoads,
+                Timing = timing,
+                SourceRoadsInUse = sourceRoadsInUse,
+                SourceRoadByCurrentPrefab = sourceRoadByCurrentPrefab,
+                Cache = cache,
+                ReplacementPieces = replacementPieces,
+            };
+            if (m_RuntimePrefabsPendingUpdate)
+            {
+                lock (s_RequestLock)
+                    s_Requests.Enqueue(new Request
+                    {
+                        RuleId = rule.id.ToString(),
+                        RulesJson = Mod.Settings?.RoadRulesJson ?? "[]",
+                        Origin = "diagnostic-continue",
+                        DiagnosticContinue = true,
+                        QueuedAtTimestamp = Stopwatch.GetTimestamp(),
+                    });
+            }
+            else
+            {
+                ContinueDiagnosticPrefabBuild();
+            }
+        }
+
+        private void ContinueDiagnosticPrefabBuild()
+        {
+            DiagnosticBuildState state = m_DiagnosticBuildState;
+            if (state == null)
+                return;
+
+            SetDiagnosticDetail("Prep: sections");
+            bool addedPrefab = false;
+            foreach (Entity sourceRoadEntity in state.SourceRoadsInUse)
+            {
+                if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(sourceRoadEntity,
+                        out NetGeometryPrefab sourceRoad) || sourceRoad == null)
+                    continue;
+                foreach (NetSectionInfo section in sourceRoad.m_Sections ?? Array.Empty<NetSectionInfo>())
+                {
+                    if (section?.m_Section != null)
+                        GetOrCreateReplacementSection(state.Rule.id, state.Cache,
+                            section.m_Section, state.ReplacementPieces, ref addedPrefab, state.Timing);
+                }
+            }
+
+            SetDiagnosticDetail("Prep: roads");
+            Stopwatch roadPrefabCreationTimer = Stopwatch.StartNew();
+            Dictionary<Entity, Entity> replacementRoads = BuildReplacementRoadPrefabs(
+                state.Rule, state.SourceRoadsInUse, state.Cache, state.ReplacementPieces, state.Timing);
+            roadPrefabCreationTimer.Stop();
+            state.Timing.RoadPrefabCreationMilliseconds += roadPrefabCreationTimer.Elapsed.TotalMilliseconds;
+            state.Timing.RoadPrefabsCreated = Math.Max(state.Timing.RoadPrefabsCreated,
+                state.Cache.Roads.Count);
+
+            if (m_RuntimePrefabsPendingUpdate)
+            {
+                lock (s_RequestLock)
+                    s_Requests.Enqueue(new Request
+                    {
+                        RuleId = state.Rule.id.ToString(),
+                        RulesJson = Mod.Settings?.RoadRulesJson ?? "[]",
+                        Origin = "diagnostic-continue",
+                        DiagnosticContinue = true,
+                        QueuedAtTimestamp = Stopwatch.GetTimestamp(),
+                    });
+                return;
+            }
+
+            int clearedCompositionCaches = ClearReplacementPrefabCompositionCaches(replacementRoads.Values);
+            Mod.Log.InfoFormat("Road replacement prefab preparation completed: ruleId={0}, compositionCachesCleared={1}",
+                state.Rule.id, clearedCompositionCaches);
+            state.Timing.PrefabsCreated = Math.Max(state.Timing.PrefabsCreated,
+                state.Cache.RegisteredPrefabs.Count);
+            m_DiagnosticPreparedRule = state.Rule;
+            m_DiagnosticPreparedRoads = replacementRoads;
+            m_DiagnosticPreparedSourceRoadByCurrentPrefab = state.SourceRoadByCurrentPrefab;
+            CompleteReplacementTiming(state.Rule.id, state.Timing, 0);
+            m_DiagnosticBuildState = null;
+            lock (s_RequestLock)
+                s_DiagnosticPrepared = true;
+            SetDiagnosticDetail("Prep ready");
+            SetDiagnosticPhase("A1");
+        }
+
+        private void ApplyPreparedDiagnosticRule()
+        {
+            if (m_DiagnosticPreparedRule == null || m_DiagnosticPreparedRoads == null ||
+                m_DiagnosticPreparedSourceRoadByCurrentPrefab == null)
+                return;
+
+            SetDiagnosticDetail("A1: definitions");
+            int pendingBefore = m_PendingDefinitionUpdates.Count;
+            ApplyCachedRule(
+                m_DiagnosticPreparedRule,
+                null,
+                m_DiagnosticPreparedSourceRoadByCurrentPrefab,
+                m_DiagnosticPreparedRoads,
+                new ReplacementTiming("diagnostic-apply"),
+                captureDiagnosticRoads: false);
+            m_DiagnosticDefinitionsQueued = true;
+            if (m_PendingDefinitionUpdates.Count == pendingBefore)
+                CompleteDiagnosticReplacement();
+        }
+
         private void ApplyRule(RoadTextureRule rule, HashSet<Entity> onlyRoads, ReplacementTiming timing = null)
         {
             timing ??= new ReplacementTiming("also-new-roads");
@@ -531,9 +835,18 @@ namespace AutomaticTextureReplacer
                     CompleteReplacementTiming(rule.id, timing, 0);
                 return;
             }
+
+            if (IsDiagnosticActive())
+            {
+                BeginDiagnosticPrefabBuild(rule, onlyRoads, timing, sourceRoadsInUse,
+                    sourceRoadByCurrentPrefab, cache);
+                return;
+            }
+
             Stopwatch prefabCreationTimer = Stopwatch.StartNew();
             int registeredPrefabsBefore = cache.RegisteredPrefabs.Count;
             Stopwatch piecePrefabCreationTimer = Stopwatch.StartNew();
+                SetDiagnosticDetail("Prep: pieces");
             Dictionary<Entity, Entity> replacementPieces = BuildReplacementPieces(rule, sourceRoadsInUse, cache, timing);
             piecePrefabCreationTimer.Stop();
             timing.PiecePrefabCreationMilliseconds += piecePrefabCreationTimer.Elapsed.TotalMilliseconds;
@@ -547,6 +860,7 @@ namespace AutomaticTextureReplacer
                 return;
             }
             Stopwatch roadPrefabCreationTimer = Stopwatch.StartNew();
+            SetDiagnosticDetail("Prep: sections");
             Dictionary<Entity, Entity> replacementRoads = BuildReplacementRoadPrefabs(rule, sourceRoadsInUse, cache, replacementPieces, timing);
             roadPrefabCreationTimer.Stop();
             timing.RoadPrefabCreationMilliseconds += roadPrefabCreationTimer.Elapsed.TotalMilliseconds;
@@ -565,7 +879,10 @@ namespace AutomaticTextureReplacer
             // This is the only path that is allowed to start a road update,
             // and it is reached only after every required prefab is already
             // present in the rule cache.
+            ClearReplacementPrefabCompositionCaches(replacementRoads.Values);
+            SetDiagnosticDetail("Prep: roads");
             ApplyCachedRule(rule, onlyRoads, sourceRoadByCurrentPrefab, replacementRoads, timing);
+            SetDiagnosticDetail("Prep ready");
         }
 
         private void ApplyCachedRule(
@@ -573,7 +890,8 @@ namespace AutomaticTextureReplacer
             HashSet<Entity> onlyRoads,
             Dictionary<Entity, Entity> sourceRoadByCurrentPrefab,
             Dictionary<Entity, Entity> replacementRoads,
-            ReplacementTiming timing)
+            ReplacementTiming timing,
+            bool captureDiagnosticRoads = true)
         {
             if (replacementRoads.Count == 0)
             {
@@ -607,7 +925,11 @@ namespace AutomaticTextureReplacer
             prefabValidationTimer.Stop();
             timing.PrefabValidationMilliseconds += prefabValidationTimer.Elapsed.TotalMilliseconds;
 
-            int clearedCompositionCaches = ClearReplacementPrefabCompositionCaches(replacementRoads.Values);
+            if (IsDiagnosticActive())
+            {
+                m_DiagnosticRoadReplacements.Clear();
+                m_DiagnosticDefinitionsQueued = false;
+            }
 
             int roadsChanged = 0;
             var roadsToUpdate = new List<Entity>();
@@ -617,7 +939,7 @@ namespace AutomaticTextureReplacer
                 using NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp);
                 foreach (Entity road in roads)
                 {
-                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab))
+                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab, captureDiagnosticRoads))
                     {
                         roadsChanged++;
                         roadsToUpdate.Add(road);
@@ -628,7 +950,7 @@ namespace AutomaticTextureReplacer
             {
                 foreach (Entity road in onlyRoads)
                 {
-                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab))
+                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab, captureDiagnosticRoads))
                     {
                         roadsChanged++;
                         roadsToUpdate.Add(road);
@@ -640,7 +962,7 @@ namespace AutomaticTextureReplacer
             timing.RoadPrefabReplacementMilliseconds += roadPrefabReplacementTimer.Elapsed.TotalMilliseconds;
 
             Mod.Log.InfoFormat("Road replacement definitions queued: roadsChanged={0}, definitions={1}, compositionCachesCleared={2}",
-                roadsChanged, roadsToUpdate.Count, clearedCompositionCaches);
+                roadsChanged, roadsToUpdate.Count, 0);
             CompleteReplacementTiming(rule.id, timing, roadsChanged);
         }
 
@@ -892,7 +1214,10 @@ namespace AutomaticTextureReplacer
             return false;
         }
 
-        private bool TryQueueMatchingRoadReplacement(Entity road, Dictionary<Entity, Entity> replacementRoads)
+        private bool TryQueueMatchingRoadReplacement(
+            Entity road,
+            Dictionary<Entity, Entity> replacementRoads,
+            bool captureDiagnosticRoads = true)
         {
             if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road) ||
                 !EntityManager.HasComponent<Composition>(road)) return false;
@@ -908,6 +1233,18 @@ namespace AutomaticTextureReplacer
                 return false;
 
             if (currentPrefabRef.m_Prefab == replacementRoadPrefab) return false;
+
+            if (IsDiagnosticActive())
+            {
+                m_DiagnosticRoadReplacements[road] = replacementRoadPrefab;
+                if (captureDiagnosticRoads)
+                {
+                    // Preparation only records the intended road/prefab pairs.
+                    // Creating CreationDefinition here would already let the
+                    // game start a network preview.
+                    return true;
+                }
+            }
 
             return QueueRoadPrefabReplacement(road, replacementRoadPrefab);
         }
@@ -954,6 +1291,12 @@ namespace AutomaticTextureReplacer
             {
                 m_Prefab = replacementRoadPrefab,
                 m_Original = road,
+                // GenerateEdgesSystem hides the original road as soon as it
+                // creates the temporary replacement. Without this flag the
+                // temporary replacement is rendered during the generation
+                // window, which exposes the intermediate texture state.
+                // Keep both sides hidden until ApplyNetSystem commits them.
+                m_Flags = CreationFlags.Hidden,
                 m_RandomSeed = road.Index
             });
             EntityManager.AddComponentData(definition, course);
@@ -986,11 +1329,18 @@ namespace AutomaticTextureReplacer
             // definitions created during this PrefabUpdate pass are signalled
             // together by DispatchPendingDefinitionUpdates().
             m_PendingDefinitionUpdates.Add(definition);
+            World.GetOrCreateSystemManaged<RoadReplacementTraceSystem>().Track(road, replacementRoadPrefab);
             return true;
         }
 
         private void DispatchPendingDefinitionUpdates()
         {
+            if (m_PendingDefinitionUpdates.Count != 0 && IsDiagnosticDispatchBlocked())
+            {
+                SetDiagnosticDetail("A1 ready");
+                return;
+            }
+
             bool definitionsUpdated = false;
             foreach (Entity definition in m_PendingDefinitionUpdates)
             {
@@ -1003,7 +1353,21 @@ namespace AutomaticTextureReplacer
             }
             m_PendingDefinitionUpdates.Clear();
             if (definitionsUpdated)
+            {
                 m_NetworkApplyRequested = true;
+                SetDiagnosticDetail(IsDiagnosticDispatchAllowed() ? "A1 pending" : "A1 ready");
+            }
+        }
+
+        private void QueueDiagnosticDefinitions()
+        {
+            m_DiagnosticDefinitionsQueued = true;
+            int definitions = 0;
+            foreach (KeyValuePair<Entity, Entity> replacement in m_DiagnosticRoadReplacements)
+                if (QueueRoadPrefabReplacement(replacement.Key, replacement.Value))
+                    definitions++;
+
+            Mod.Log.InfoFormat("Road replacement diagnostic definitions created: definitions={0}", definitions);
         }
 
         private string GetRuleVariantKey(RoadTextureRule rule)
@@ -1415,6 +1779,7 @@ namespace AutomaticTextureReplacer
             clone.m_Sections = replacementSections;
             clone.Remove<UIObject>();
             Stopwatch addPrefabTimer = Stopwatch.StartNew();
+            SetDiagnosticDetail("Prep: road registration");
             bool added = m_PrefabSystem.AddPrefab(clone);
             addPrefabTimer.Stop();
             timing.PrefabRegistrationMilliseconds += addPrefabTimer.Elapsed.TotalMilliseconds;
@@ -1511,6 +1876,7 @@ namespace AutomaticTextureReplacer
             clone.m_SubSections = replacementSubSections;
             clone.Remove<UIObject>();
             Stopwatch addPrefabTimer = Stopwatch.StartNew();
+            SetDiagnosticDetail("Prep: section registration");
             bool added = m_PrefabSystem.AddPrefab(clone);
             addPrefabTimer.Stop();
             timing.PrefabRegistrationMilliseconds += addPrefabTimer.Elapsed.TotalMilliseconds;
@@ -2475,25 +2841,86 @@ namespace AutomaticTextureReplacer
             if (!m_RoadReplacementSystem.HasPendingNetworkApply)
                 return;
 
+            Stopwatch commitTimer = Stopwatch.StartNew();
+
+            if (RoadReplacementSystem.IsDiagnosticApplyBlocked())
+            {
+                RoadReplacementSystem.SetDiagnosticDetail("A1 ready");
+                return;
+            }
+
             using NativeArray<Entity> temporaryEdges =
                 m_TemporaryEdgeQuery.ToEntityArray(Allocator.Temp);
             if (temporaryEdges.Length == 0)
                 return;
 
+            var trace = World.GetOrCreateSystemManaged<RoadReplacementTraceSystem>();
+            trace.SetTemporaryEdges(temporaryEdges);
+            trace.Capture("before-commit");
+
+            var originalRoads = new HashSet<Entity>();
+            foreach (Entity temporaryEdge in temporaryEdges)
+            {
+                if (!EntityManager.Exists(temporaryEdge) ||
+                    !EntityManager.HasComponent<Temp>(temporaryEdge))
+                    continue;
+                Entity original = EntityManager.GetComponentData<Temp>(temporaryEdge).m_Original;
+                if (original != Entity.Null)
+                    originalRoads.Add(original);
+            }
+
+            // GenerateEdgesSystem has already hidden the original edges, and
+            // the replacement definitions deliberately hide the temporary
+            // edges as well. Queue the reveal after the generator's commands
+            // but before ApplyNetSystem's commands. The single barrier flush
+            // then keeps the original visible until the replacement commit.
+            Stopwatch revealQueueTimer = Stopwatch.StartNew();
+            EntityCommandBuffer revealBuffer = m_ToolOutputBarrier.CreateCommandBuffer();
+            QueueOriginalRoadReveal(revealBuffer, originalRoads);
+            revealQueueTimer.Stop();
+
             // ApplyNetSystem consumes all linked temporary nodes, edges and
             // lanes, not just the root edge. That is what transfers the
             // original LaneCondition to the rebuilt lane entities.
+            Stopwatch applyNetTimer = Stopwatch.StartNew();
+            RoadReplacementSystem.SetDiagnosticDetail("A1 apply");
             m_ApplyNetSystem.Update();
+            applyNetTimer.Stop();
             // ApplyNetSystem writes through ToolOutputBarrier. Play that
             // buffer now, before rendering can observe the temporary network.
             // SafeCommandBufferSystem locks itself after Update(), so reopen
             // it for the regular ToolOutput/ClearTool lifecycle in this frame.
+            Stopwatch barrierTimer = Stopwatch.StartNew();
             m_ToolOutputBarrier.Update();
             m_ToolOutputBarrier.AllowUsage();
+            trace.Committed();
+            trace.Capture("after-commit");
+            barrierTimer.Stop();
+            commitTimer.Stop();
             m_RoadReplacementSystem.CompleteNetworkApply();
+            RoadReplacementSystem.CompleteDiagnosticReplacement();
             Mod.Log.InfoFormat(
-                "Road replacement network apply committed: temporaryEdges={0}",
-                temporaryEdges.Length);
+                "Road replacement network apply committed: temporaryEdges={0}, originalRoads={1}, revealQueueMs={2:F1}, applyNetUpdateMs={3:F1}, barrierFlushMs={4:F1}, commitMs={5:F1}",
+                temporaryEdges.Length, originalRoads.Count, revealQueueTimer.Elapsed.TotalMilliseconds,
+                applyNetTimer.Elapsed.TotalMilliseconds, barrierTimer.Elapsed.TotalMilliseconds,
+                commitTimer.Elapsed.TotalMilliseconds);
+        }
+
+        private void QueueOriginalRoadReveal(
+            EntityCommandBuffer commandBuffer,
+            HashSet<Entity> originalRoads)
+        {
+            foreach (Entity original in originalRoads)
+            {
+                if (!EntityManager.Exists(original))
+                    continue;
+                if (EntityManager.HasComponent<Hidden>(original))
+                {
+                    commandBuffer.RemoveComponent<Hidden>(original);
+                    if (!EntityManager.HasComponent<BatchesUpdated>(original))
+                        commandBuffer.AddComponent<BatchesUpdated>(original);
+                }
+            }
         }
     }
 

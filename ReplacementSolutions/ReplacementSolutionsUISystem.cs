@@ -39,6 +39,7 @@ namespace AutomaticTextureReplacer
         private ValueBinding<bool> m_AlsoNewIndustryAreas;
         private ValueBinding<bool> m_AlsoNewRoads;
         private ValueBinding<string> m_RoadRulesJson;
+        private ValueBinding<string> m_RoadReplacementPhase;
         private ValueBinding<string> m_RoadCatalog;
         private ValueBinding<bool> m_RoadPickerOpen;
         private ValueBinding<string> m_RoadPickerContext;
@@ -232,6 +233,7 @@ namespace AutomaticTextureReplacer
                 settings?.AlsoNewIndustryAreas ?? false));
             AddBinding(m_AlsoNewRoads = new ValueBinding<bool>("replacementsolutions", "alsoNewRoads", settings?.AlsoNewRoads ?? false));
             AddBinding(m_RoadRulesJson = new ValueBinding<string>("replacementsolutions", "roadRulesJson", settings?.RoadRulesJson ?? "[]"));
+            AddBinding(m_RoadReplacementPhase = new ValueBinding<string>("replacementsolutions", "roadReplacementPhase", "Replace"));
             AddBinding(m_RoadCatalog = new ValueBinding<string>("replacementsolutions", "roadCatalog", "[]"));
             AddBinding(m_RoadPickerOpen = new ValueBinding<bool>("replacementsolutions", "roadPickerOpen", settings?.RoadPickerOpen ?? false));
             AddBinding(m_RoadPickerContext = new ValueBinding<string>("replacementsolutions", "roadPickerContext", settings?.RoadPickerContextJson ?? "{}"));
@@ -389,6 +391,7 @@ namespace AutomaticTextureReplacer
         {
             base.OnUpdate();
             ProcessRoadTextureGenerationTasks();
+            // m_RoadReplacementPhase.Update(RoadReplacementSystem.GetDiagnosticPhase());
 
             // The catalog can be built at the main menu once surface prefabs and custom
             // textures are ready; only operations that touch live area batches wait for
@@ -772,7 +775,8 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
-            RoadReplacementSystem.QueueReplacement(ruleId.ToString(), Mod.Settings?.RoadRulesJson ?? "[]");
+            RoadReplacementSystem.QueueReplacement(
+                ruleId.ToString(), Mod.Settings?.RoadRulesJson ?? "[]");
         }
 
         private void RevertAllRoads()

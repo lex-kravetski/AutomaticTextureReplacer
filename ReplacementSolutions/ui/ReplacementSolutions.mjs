@@ -129,6 +129,7 @@ const register = (moduleRegistry) => {
   const areaCatalog$ = bindValue("replacementsolutions", "areaCatalog", "[]");
   const roadCatalog$ = bindValue("replacementsolutions", "roadCatalog", "[]");
   const roadRulesJson$ = bindValue("replacementsolutions", "roadRulesJson", "[]");
+  const roadReplacementPhase$ = bindValue("replacementsolutions", "roadReplacementPhase", "Replace");
   const roadPickerOpen$ = bindValue("replacementsolutions", "roadPickerOpen", false);
   const roadPickerContext$ = bindValue("replacementsolutions", "roadPickerContext", "{}");
   const roadPickerCollapsedGroups$ = bindValue("replacementsolutions", "roadPickerCollapsedGroups", "{}");
@@ -535,6 +536,7 @@ const register = (moduleRegistry) => {
   };
 
   const RoadRuleRow = React.memo(({ rule, deleteRule, setRuleEnabled, roadCatalogById, surfaceCatalogById, surfaceParameters, openSurfacePicker, scaledFontSize, rowIndex }) => {
+    // const replacementPhase = useValue(roadReplacementPhase$);
     const openRoadPicker = (side) => trigger("replacementsolutions", "openRoadPicker", JSON.stringify({
       rowId: rule.id,
       side,
@@ -590,7 +592,7 @@ const register = (moduleRegistry) => {
       h("div", { className: "atrRoadAreaSlots" }, areaTiles),
       h("div", { className: "atrRuleActions" },
         createButton("Replace", () => trigger("replacementsolutions", "replaceRoads", String(rule.id)), {
-          variant: "primary", title: "Replace this road rule", className: "atrReplaceButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
+          variant: "primary", title: "Replace roads", className: "atrReplaceButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
         }),
         createButton("×", () => deleteRule(rule.id), {
           variant: "primary", title: "Delete rule", className: "atrDeleteRuleButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
@@ -1047,6 +1049,7 @@ const register = (moduleRegistry) => {
     const savedActiveTab = useValue(activeMainTab$);
     const alsoNewSurfaceBuildings = useValue(alsoNewSurfaceBuildings$);
     const alsoNewIndustryAreas = useValue(alsoNewIndustryAreas$);
+    // const roadReplacementPhase = useValue(roadReplacementPhase$);
     const rulesJson = useValue(rulesJson$);
     const areaRulesJson = useValue(areaRulesJson$);
     const roadsRulesJson = useValue(roadRulesJson$);
@@ -1388,7 +1391,7 @@ const register = (moduleRegistry) => {
       tabs,
       h("div", { className: "atrRulesToolbar" },
         h("div", { className: "atrRulesToolbarLeft" },
-          createButton("Replace All", () => trigger("replacementsolutions", replacementTrigger, ""), {
+            createButton("Replace All", () => trigger("replacementsolutions", replacementTrigger, ""), {
             variant: "primary",
             fontSize: scaledFontSize,
             style: BUTTON_STYLE.standard,

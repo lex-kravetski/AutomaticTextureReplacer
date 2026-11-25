@@ -197,7 +197,8 @@ namespace AutomaticTextureReplacer
                 {
                     if (succeeded)
                     {
-                        RoadReplacementSystem.QueueReplacement(entry.Key.ToString(), Mod.Settings?.RoadRulesJson ?? "[]");
+                        RoadReplacementSystem.QueueReplacement(
+                            entry.Key.ToString(), Mod.Settings?.RoadRulesJson ?? "[]");
                         /* Mod.Log.InfoFormat("Road replacement queued after texture preparation: ruleId='{0}'", entry.Key) */;
                     }
                     else

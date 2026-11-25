@@ -63,7 +63,13 @@ namespace AutomaticTextureReplacer
 
             updateSystem.UpdateAt<ReplacementSolutionsUISystem>(SystemUpdatePhase.UIUpdate);
             updateSystem.UpdateBefore<SurfaceReplacementSystem, ToolOutputBarrier>(SystemUpdatePhase.ToolUpdate);
+            // GenerateEdgesSystem creates the temporary network before the
+            // tool lifecycle clears it. Commit it in ToolUpdate, before
+            // ToolOutputSystem consumes the preview.
+            updateSystem.UpdateAfter<RoadReplacementCommitSystem, GenerateEdgesSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<RoadReplacementCommitSystem, ToolOutputSystem>(SystemUpdatePhase.ToolUpdate);
+            updateSystem.UpdateAfter<RoadReplacementTraceSystem, BatchMeshSystem>(SystemUpdatePhase.PreCulling);
+            updateSystem.UpdateBefore<RoadReplacementVisibilitySystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);
             updateSystem.UpdateBefore<NewBuildingSurfaceReplacementSystem, GenerateAreasSystem>(SystemUpdatePhase.Modification1);
         }
