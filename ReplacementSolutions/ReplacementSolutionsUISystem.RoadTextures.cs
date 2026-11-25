@@ -262,7 +262,7 @@ namespace AutomaticTextureReplacer
             {
                 if (string.IsNullOrWhiteSpace(replacement.Value)) continue;
                 string sourceRegionId = RoadAtlasRegions.GetReplacementSourceRegionId(replacement.Key);
-                RoadAtlasRegion region = RoadAtlasRegions.RoadEu.FirstOrDefault(item => item.Id == sourceRegionId);
+                RoadAtlasRegion region = RoadAtlasRegions.FindRegion(sourceRegionId);
                 if (region == null)
                 {
                     /* Mod.Log.WarnFormat("Road texture replacement region is not defined: area='{0}'", replacement.Key) */;

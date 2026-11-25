@@ -794,97 +794,242 @@ namespace AutomaticTextureReplacer
 
         private string BuildRoadCatalog(PrefabSystem prefabSystem)
         {
+            Entity smallRoad = Entity.Null;
+            Entity gravelRoad = Entity.Null;
+            Entity railway = Entity.Null;
             using (NativeArray<Entity> entities = m_RoadPrefabQuery.ToEntityArray(Allocator.Temp))
             {
                 foreach (Entity entity in entities)
                 {
-                    if (!prefabSystem.TryGetPrefab<NetGeometryPrefab>(entity, out NetGeometryPrefab prefab) || prefab == null ||
-                        !string.Equals(prefab.name, "Small Road", StringComparison.OrdinalIgnoreCase)) continue;
-                    string icon = ImageSystem.GetIcon(prefab);
-                    if (string.IsNullOrWhiteSpace(icon)) icon = ImageSystem.GetThumbnail(prefab);
-                    m_RoadDefiningTextures.Clear();
-                    m_RoadGrassDefiningTexture = null;
-                    m_RoadGrassPreviewTexture = null;
-                    if (!TryFindRoadDefiningTextures(prefab, new HashSet<NetSectionPrefab>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
-                        return "[]";
-                    TextureAsset baseColor = m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out TextureAsset foundBaseColor) ? foundBaseColor : null;
-                    var areaEntries = new List<Dictionary<string, string>>();
-                    Texture2D sourceTexture = null;
-                    bool loadedSource = false;
-                    Texture2D grassTexture = null;
-                    bool loadedGrass = false;
+                    if (!prefabSystem.TryGetPrefab<NetGeometryPrefab>(entity, out NetGeometryPrefab prefab) || prefab == null)
+                        continue;
+                    if (string.Equals(prefab.name, "Small Road", StringComparison.OrdinalIgnoreCase))
+                        smallRoad = entity;
+                    else if (gravelRoad == Entity.Null && GeometryUsesRoadGravel(prefab))
+                        gravelRoad = entity;
+                    else if (railway == Entity.Null && GeometryUsesRailway(prefab))
+                        railway = entity;
+                }
+            }
+
+            var entries = new List<Dictionary<string, string>>();
+            if (smallRoad != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(smallRoad, out NetGeometryPrefab smallRoadPrefab))
+                entries.Add(BuildRoadCatalogEntry(smallRoadPrefab, RoadAtlasRegions.RoadEuCatalogId,
+                    smallRoadPrefab.name, RoadAtlasRegions.SelectableRoadRegions()));
+            if (gravelRoad != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(gravelRoad, out NetGeometryPrefab gravelPrefab))
+                entries.Add(BuildRoadCatalogEntry(gravelPrefab, RoadAtlasRegions.GravelRoadCatalogId,
+                    "Gravel Road", RoadAtlasRegions.GravelRoad));
+            if (railway != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(railway, out NetGeometryPrefab railwayPrefab))
+                entries.Add(BuildRoadCatalogEntry(railwayPrefab, RoadAtlasRegions.RailwayCatalogId,
+                    "Railway", RoadAtlasRegions.Railway));
+
+            m_RoadCatalogBuildCompleted = entries.Count > 0;
+            return JSON.Dump(entries);
+        }
+
+        private Dictionary<string, string> BuildRoadCatalogEntry(NetGeometryPrefab prefab, string catalogId,
+            string displayName, IEnumerable<RoadAtlasRegion> regions)
+        {
+            string icon = ImageSystem.GetIcon(prefab);
+            if (string.IsNullOrWhiteSpace(icon)) icon = ImageSystem.GetThumbnail(prefab);
+            m_RoadDefiningTextures.Clear();
+            m_RoadGrassDefiningTexture = null;
+            m_RoadGrassPreviewTexture = null;
+
+            TextureAsset definingTexture = null;
+            if (catalogId == RoadAtlasRegions.RoadEuCatalogId)
+            {
+                TryFindRoadDefiningTextures(prefab, new HashSet<NetSectionPrefab>(),
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out definingTexture);
+            }
+            else
+            {
+                TryFindStandaloneRoadTexture(prefab, catalogId, out definingTexture);
+            }
+
+            var areaEntries = new List<Dictionary<string, string>>();
+            Texture2D sourceTexture = null;
+            Texture2D grassTexture = null;
+            bool loadedSource = false;
+            bool loadedGrass = false;
+            try
+            {
+                if (definingTexture != null)
+                {
+                    sourceTexture = definingTexture.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
+                    loadedSource = sourceTexture != null;
+                }
+                if (catalogId == RoadAtlasRegions.RoadEuCatalogId && m_RoadGrassDefiningTexture != null)
+                {
+                    grassTexture = m_RoadGrassDefiningTexture.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
+                    loadedGrass = grassTexture != null;
+                }
+                Texture grassPreviewSource = grassTexture ?? m_RoadGrassPreviewTexture ?? FindLoadedRoadGrassTexture();
+                foreach (RoadAtlasRegion region in regions)
+                {
+                    Texture previewSource = region.Id == "grass" ? grassPreviewSource : sourceTexture;
+                    string thumbnail = region.IsStandaloneMaterialRegion
+                        ? CaptureTexturePreview(previewSource, 128)
+                        : sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 128);
+                    string tooltipThumbnail = region.IsStandaloneMaterialRegion
+                        ? CaptureTexturePreview(previewSource, 384)
+                        : sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 384, cropToMaximumSquare: true);
+                    areaEntries.Add(new Dictionary<string, string>
+                    {
+                        ["id"] = region.Id,
+                        ["name"] = region.Name,
+                        ["x"] = region.X.ToString(),
+                        ["y"] = region.Y.ToString(),
+                        ["width"] = region.Width.ToString(),
+                        ["height"] = (sourceTexture == null ? region.Height : region.GetHeight(sourceTexture.height)).ToString(),
+                        ["scaleMode"] = region.ScaleMode.ToString(),
+                        ["thumbnail"] = thumbnail ?? "Media/Placeholder.svg",
+                        ["tooltipThumbnail"] = tooltipThumbnail ?? thumbnail ?? "Media/Placeholder.svg",
+                    });
+                }
+            }
+            catch (Exception)
+            {
+                /* Mod.Log.Warn(exception, "Could not create road texture previews") */;
+            }
+            finally
+            {
+                if (loadedSource) definingTexture.Unload();
+                if (loadedGrass) m_RoadGrassDefiningTexture.Unload();
+            }
+
+            return new Dictionary<string, string>
+            {
+                ["id"] = catalogId,
+                ["name"] = displayName,
+                ["thumbnail"] = string.IsNullOrWhiteSpace(icon) ? "Media/Placeholder.svg" : icon,
+                // Keep the three choices in one small picker group. The type
+                // grouping is used by the Roads rules list, not this picker.
+                ["group"] = "Roads",
+                ["roadType"] = displayName,
+                ["areasJson"] = JSON.Dump(areaEntries),
+            };
+        }
+
+        private bool TryFindStandaloneRoadTexture(NetGeometryPrefab geometry, string catalogId,
+            out TextureAsset definingTexture)
+        {
+            definingTexture = null;
+            string colorPrefix = catalogId == RoadAtlasRegions.GravelRoadCatalogId
+                ? "GravelWorldspace_BaseColor_" : "TrainGravelWorldspace_BaseColor_";
+            var visitedSections = new HashSet<NetSectionPrefab>();
+            var visitedPieces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return TryFindStandaloneRoadTexture(geometry, colorPrefix, visitedSections, visitedPieces, ref definingTexture);
+        }
+
+        private bool TryFindStandaloneRoadTexture(NetGeometryPrefab geometry, string colorPrefix,
+            HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces,
+            ref TextureAsset definingTexture)
+        {
+            if (geometry?.m_Sections == null) return false;
+            foreach (NetSectionInfo sectionInfo in geometry.m_Sections)
+                if (sectionInfo?.m_Section != null)
+                    TryFindStandaloneRoadTexture(sectionInfo.m_Section, colorPrefix, visitedSections, visitedPieces,
+                        ref definingTexture);
+            return definingTexture != null;
+        }
+
+        private bool TryFindStandaloneRoadTexture(NetSectionPrefab section, string colorPrefix,
+            HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces,
+            ref TextureAsset definingTexture)
+        {
+            if (section == null || !visitedSections.Add(section)) return definingTexture != null;
+            foreach (NetSubSectionInfo subSection in section.m_SubSections ?? Array.Empty<NetSubSectionInfo>())
+                if (subSection?.m_Section != null)
+                    TryFindStandaloneRoadTexture(subSection.m_Section, colorPrefix, visitedSections, visitedPieces,
+                        ref definingTexture);
+            foreach (NetPieceInfo pieceInfo in section.m_Pieces ?? Array.Empty<NetPieceInfo>())
+            {
+                NetPiecePrefab piece = pieceInfo?.m_Piece;
+                if (piece == null || !visitedPieces.Add(piece.GetPrefabID().ToString())) continue;
+                foreach (SurfaceAsset surface in piece.surfaceAssets ?? Array.Empty<SurfaceAsset>())
+                {
+                    if (surface == null) continue;
+                    bool loaded = false;
                     try
                     {
-                        if (baseColor != null)
-                        {
-                            sourceTexture = baseColor.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
-                            loadedSource = true;
-                        }
-                        if (m_RoadGrassDefiningTexture != null)
-                        {
-                            grassTexture = m_RoadGrassDefiningTexture.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
-                            loadedGrass = true;
-                        }
-                        Texture grassPreviewSource = grassTexture ?? m_RoadGrassPreviewTexture ?? FindLoadedRoadGrassTexture();
-                        foreach (RoadAtlasRegion region in RoadAtlasRegions.SelectableRoadRegions())
-                        {
-                            string thumbnail = region.IsStandaloneMaterialRegion
-                                ? CaptureTexturePreview(grassPreviewSource, 128)
-                                : sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 128);
-                            string tooltipThumbnail = region.IsStandaloneMaterialRegion
-                                ? CaptureTexturePreview(grassPreviewSource, 384)
-                                : sourceTexture == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(sourceTexture, region, 384, cropToMaximumSquare: true);
-                            areaEntries.Add(new Dictionary<string, string>
-                            {
-                                ["id"] = region.Id,
-                                ["name"] = region.Name,
-                                ["x"] = region.X.ToString(),
-                                ["y"] = region.Y.ToString(),
-                                ["width"] = region.Width.ToString(),
-                                ["height"] = (sourceTexture == null ? region.Height : region.GetHeight(sourceTexture.height)).ToString(),
-                                ["scaleMode"] = region.ScaleMode.ToString(),
-                                ["thumbnail"] = thumbnail ?? "Media/Placeholder.svg",
-                                ["tooltipThumbnail"] = tooltipThumbnail ?? thumbnail ?? "Media/Placeholder.svg",
-                            });
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        /* Mod.Log.Warn(exception, "Could not create previews for the RoadEU atlas regions") */;
+                        surface.LoadProperties(false);
+                        loaded = true;
+                        if (surface.textures != null && surface.textures.TryGetValue("_WorldspaceAlbedo", out TextureAsset texture) &&
+                            texture != null && texture.name.StartsWith(colorPrefix, StringComparison.Ordinal))
+                            definingTexture = texture;
                     }
                     finally
                     {
-                        if (loadedSource) baseColor.Unload();
-                        if (loadedGrass) m_RoadGrassDefiningTexture.Unload();
+                        if (loaded) surface.Unload();
                     }
-                    if (areaEntries.Count == 0)
-                        foreach (RoadAtlasRegion region in RoadAtlasRegions.SelectableRoadRegions())
-                            areaEntries.Add(new Dictionary<string, string>
-                            {
-                                ["id"] = region.Id,
-                                ["name"] = region.Name,
-                                ["x"] = region.X.ToString(),
-                                ["y"] = region.Y.ToString(),
-                                ["width"] = region.Width.ToString(),
-                                ["height"] = region.Height.ToString(),
-                                ["scaleMode"] = region.ScaleMode.ToString(),
-                                ["thumbnail"] = "Media/Placeholder.svg",
-                                ["tooltipThumbnail"] = "Media/Placeholder.svg",
-                            });
-
-                    var entry = new Dictionary<string, string>
-                    {
-                        ["id"] = RoadAtlasRegions.RoadEuCatalogId,
-                        ["name"] = prefab.name,
-                        ["thumbnail"] = string.IsNullOrWhiteSpace(icon) ? "Media/Placeholder.svg" : icon,
-                        ["group"] = "Roads",
-                        ["areasJson"] = JSON.Dump(areaEntries),
-                    };
-                    m_RoadCatalogBuildCompleted = true;
-                    return JSON.Dump(new[] { entry });
+                    if (definingTexture != null) return true;
                 }
             }
-            return "[]";
+            return definingTexture != null;
+        }
+
+        private bool GeometryUsesRoadGravel(NetGeometryPrefab geometry)
+        {
+            return GeometryUsesStandaloneRoadTexture(geometry, "GravelWorldspace_BaseColor_", "Gravel_BaseColor_");
+        }
+
+        private bool GeometryUsesRailway(NetGeometryPrefab geometry)
+        {
+            return GeometryUsesStandaloneRoadTexture(geometry, "TrainGravelWorldspace_BaseColor_", "TrainSubwayTrack_BaseColor_");
+        }
+
+        private bool GeometryUsesStandaloneRoadTexture(NetGeometryPrefab geometry, string worldspacePrefix,
+            string atlasPrefix)
+        {
+            if (geometry?.m_Sections == null) return false;
+            var visitedSections = new HashSet<NetSectionPrefab>();
+            var visitedPieces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return GeometryUsesStandaloneRoadTexture(geometry, worldspacePrefix, atlasPrefix, visitedSections, visitedPieces);
+        }
+
+        private bool GeometryUsesStandaloneRoadTexture(NetGeometryPrefab geometry, string worldspacePrefix,
+            string atlasPrefix, HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces)
+        {
+            foreach (NetSectionInfo sectionInfo in geometry.m_Sections ?? Array.Empty<NetSectionInfo>())
+                if (sectionInfo?.m_Section != null &&
+                    GeometryUsesStandaloneRoadTexture(sectionInfo.m_Section, worldspacePrefix, atlasPrefix,
+                        visitedSections, visitedPieces)) return true;
+            return false;
+        }
+
+        private bool GeometryUsesStandaloneRoadTexture(NetSectionPrefab section, string worldspacePrefix,
+            string atlasPrefix, HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces)
+        {
+            if (section == null || !visitedSections.Add(section)) return false;
+            foreach (NetSubSectionInfo subSection in section.m_SubSections ?? Array.Empty<NetSubSectionInfo>())
+                if (subSection?.m_Section != null &&
+                    GeometryUsesStandaloneRoadTexture(subSection.m_Section, worldspacePrefix, atlasPrefix,
+                        visitedSections, visitedPieces)) return true;
+            foreach (NetPieceInfo pieceInfo in section.m_Pieces ?? Array.Empty<NetPieceInfo>())
+            {
+                NetPiecePrefab piece = pieceInfo?.m_Piece;
+                if (piece == null || !visitedPieces.Add(piece.GetPrefabID().ToString())) continue;
+                foreach (SurfaceAsset surface in piece.surfaceAssets ?? Array.Empty<SurfaceAsset>())
+                {
+                    if (surface == null) continue;
+                    bool loaded = false;
+                    try
+                    {
+                        surface.LoadProperties(false);
+                        loaded = true;
+                        if ((surface.textures ?? new Dictionary<string, TextureAsset>(StringComparer.Ordinal)).Values.Any(texture =>
+                            texture != null && (texture.name.StartsWith(worldspacePrefix, StringComparison.Ordinal) ||
+                                texture.name.StartsWith(atlasPrefix, StringComparison.Ordinal)))) return true;
+                    }
+                    finally
+                    {
+                        if (loaded) surface.Unload();
+                    }
+                }
+            }
+            return false;
         }
 
         private bool TryFindRoadDefiningTextures(NetGeometryPrefab geometry, HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces)

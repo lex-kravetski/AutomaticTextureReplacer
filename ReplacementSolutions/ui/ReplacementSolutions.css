@@ -30,6 +30,10 @@
 .atrTintedPrimaryButton-red{background:#8e2632!important;border:2rem solid #ef7180!important;color:rgba(255,255,255,.98)!important}
 .atrRulesHeader{flex:0 0 auto;background:rgba(26,43,59,.62);color:rgba(255,255,255,.96);font-weight:600;border-bottom:1rem solid rgba(255,255,255,.12)}
 .atrRulesScroll{flex:1 1 auto;min-height:0;width:100%;overflow-x:hidden;overflow-y:hidden;background:rgba(82,117,139,.28);border-radius:3rem}
+.atrRuleGroupSection{margin-bottom:8rem}
+.atrRuleGroupHeader{display:flex;width:100%;min-height:34rem;flex-direction:row;align-items:center;gap:8rem;box-sizing:border-box;margin:4rem 0;padding:4rem 8rem;background:rgba(26,43,59,.72);color:rgba(255,255,255,.94);cursor:pointer;user-select:none}
+.atrRuleGroupHeader:focus{outline:2rem solid #55bfd9;outline-offset:-2rem}
+.atrRuleGroupHeader .atrPickerGroupCount{margin-left:auto}
 .atrRuleRow{display:flex!important;min-width:0;width:100%;margin:3rem 2rem;box-sizing:border-box;flex-direction:row!important;align-items:flex-start!important;gap:10rem;padding:8rem;border:1rem solid rgba(175,211,228,.28);border-radius:3rem;background:rgba(43,72,91,.5)!important;color:rgba(239,248,252,.92)}
 .atrRuleRowAlternate{background:rgba(66,101,121,.48)!important}
 .atrRuleLeftCell{display:flex;min-width:0;flex:1 1 0;flex-direction:row;align-items:flex-start!important;gap:8rem}

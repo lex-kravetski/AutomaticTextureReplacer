@@ -93,6 +93,8 @@ namespace AutomaticTextureReplacer
         public const int AtlasWidth = 2048;
         public const int AtlasHeight = 4096;
         public const string RoadEuCatalogId = "RoadAreaSet:RoadEU";
+        public const string GravelRoadCatalogId = "RoadAreaSet:GravelRoad";
+        public const string RailwayCatalogId = "RoadAreaSet:Railway";
         public const string DefiningTexturePrefix = "RoadEU_BaseColor_";
 
         // Small Road inventory: include only TextureAssets whose names begin with RoadEU_.
@@ -124,6 +126,36 @@ namespace AutomaticTextureReplacer
             new RoadAtlasRegion("median", "Median", 1664, 63, 83, 448,
                 bleedLeft: 48, bleedRight: 76, bleedTop: 59, bleedBottom: 385),
         };
+
+        // Gravel roads and railway tracks do not use the RoadEU atlas. Their
+        // replaceable surface is a single world-space material slot.
+        public static readonly IReadOnlyList<RoadAtlasRegion> GravelRoad = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("gravel", "Gravel", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        public static readonly IReadOnlyList<RoadAtlasRegion> Railway = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("rail", "Railway", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        public static IEnumerable<RoadAtlasRegion> RegionsForCatalog(string catalogId)
+        {
+            if (catalogId == RoadEuCatalogId) return SelectableRoadRegions();
+            if (catalogId == GravelRoadCatalogId) return GravelRoad;
+            if (catalogId == RailwayCatalogId) return Railway;
+            return Enumerable.Empty<RoadAtlasRegion>();
+        }
+
+        public static RoadAtlasRegion FindRegion(string id)
+        {
+            return RoadEu.Concat(GravelRoad).Concat(Railway)
+                .FirstOrDefault(region => string.Equals(region.Id, id, StringComparison.Ordinal));
+        }
 
         public static bool IsSelectableRoadRegion(RoadAtlasRegion region)
         {

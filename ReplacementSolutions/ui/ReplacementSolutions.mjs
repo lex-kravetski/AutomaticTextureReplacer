@@ -561,6 +561,7 @@ const register = (moduleRegistry) => {
       ? h(GameCheckbox, { checked: rule.enabled, focusKey: FocusDisabled, className: "atrRuleCheckbox", style: { width: "38rem", height: "38rem" }, onChange: (enabled) => setRuleEnabled(rule.id, enabled) })
       : h("span", null, rule.enabled ? "✓" : "");
     const road = roadCatalogById.get((rule.sourceRoadIds || [])[0]);
+    const roadTypeName = road?.roadType || road?.name || "Roads";
     let areas = [];
     try { areas = JSON.parse(road?.areasJson || "[]"); }
     catch (error) { /* console.error("[ReplacementSolutions] Invalid road area catalog", error); */ }
@@ -579,11 +580,11 @@ const register = (moduleRegistry) => {
           { baseColorCss: colorStringToCss(surfaceParameters?.baseColors?.[replacement.id]) }, `Road area: ${area.name}`)
         : h("div", { className: "atrSurfaceTooltip", style: { fontSize: scaledFontSize } },
           h("strong", null, `Road area: ${area.name}`),
-          h("span", null, "RoadEU"),
-          h("img", { className: "atrSurfaceTooltipImage", src: area.tooltipThumbnail || area.thumbnail || road?.thumbnail, alt: `${area.name} — RoadEU` }));
+          h("span", null, roadTypeName),
+          h("img", { className: "atrSurfaceTooltipImage", src: area.tooltipThumbnail || area.thumbnail || road?.thumbnail, alt: `${area.name} — ${roadTypeName}` }));
       const tooltipTile = ui.Tooltip
         ? h(ui.Tooltip, { key: area.id, tooltip, delayTime: 0, hideOnInteraction: false }, tile)
-        : h("div", { key: area.id, title: replacement ? `Road area: ${area.name} — ${replacement.name}` : `Road area: ${area.name} — RoadEU` }, tile);
+        : h("div", { key: area.id, title: replacement ? `Road area: ${area.name} — ${replacement.name}` : `Road area: ${area.name} — ${roadTypeName}` }, tile);
       return h("div", { key: area.id, className: "atrRoadAreaSlot" }, tooltipTile,
         h("span", { className: "atrRoadAreaLabel" }, area.name));
     });
@@ -944,7 +945,7 @@ const register = (moduleRegistry) => {
         ? h(ui.Tooltip, { key: surface.id, tooltip, delayTime: 0, hideOnInteraction: false }, tile)
         : h("div", { key: surface.id, title: surface.name }, tile);
     };
-    const sections = groups.map((group) => {
+    const groupedSections = groups.map((group) => {
       const collapsed = !!collapsedGroups[group.name];
       const toggle = () => {
         const next = { ...collapsedGroups, [group.name]: !collapsedGroups[group.name] };
@@ -966,6 +967,10 @@ const register = (moduleRegistry) => {
         header,
         collapsed ? null : h("div", { className: "atrSurfaceGrid" }, group.surfaces.map((surface, index) => renderTile(group, surface, index))));
     });
+    const sections = isRoadPicker
+      ? h("div", { className: "atrSurfaceGrid atrRoadPickerFlatGrid" },
+        groups.flatMap((group) => group.surfaces.map((surface, index) => renderTile(group, surface, index))))
+      : groupedSections;
 
     const style = {
       left: Math.max(0, Math.min(position.x, window.innerWidth - 100)) + "px",
@@ -977,8 +982,8 @@ const register = (moduleRegistry) => {
       className: "atrPickerGlobalActions",
       style: { gap: `${8 * spacingScale}rem` },
     },
-    button("Expand all", () => setAllGroupsCollapsed(false), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
-    button("Collapse all", () => setAllGroupsCollapsed(true), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
+    !isRoadPicker && button("Expand all", () => setAllGroupsCollapsed(false), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
+    !isRoadPicker && button("Collapse all", () => setAllGroupsCollapsed(true), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
     button(singleSelection ? "Deselect" : "Deselect all", () => {
       if (singleSelection) {
         setSelectedIds(new Set());
@@ -1075,6 +1080,7 @@ const register = (moduleRegistry) => {
     const [rules, setRules] = React.useState([]);
     const [areaRules, setAreaRules] = React.useState([]);
     const [roadRules, setRoadRules] = React.useState([]);
+    const [collapsedRoadRuleGroups, setCollapsedRoadRuleGroups] = React.useState({});
     const roadRulesRef = React.useRef([]);
     const [activeTab, setActiveTab] = React.useState(["areas", "roads"].includes(savedActiveTab) ? savedActiveTab : "surfaces");
     React.useEffect(() => {
@@ -1103,6 +1109,16 @@ const register = (moduleRegistry) => {
       catch (error) { console.error("[ReplacementSolutions] Invalid road catalog", error); return []; }
     }, [roadCatalogJson]);
     const roadCatalogById = React.useMemo(() => new Map(roadCatalog.map((road) => [road.id, road])), [roadCatalog]);
+    const roadRuleGroups = React.useMemo(() => {
+      const grouped = new Map();
+      roadRules.forEach((rule, index) => {
+        const road = roadCatalogById.get((rule.sourceRoadIds || [])[0]);
+        const name = road?.roadType || road?.name || "Unselected road type";
+        if (!grouped.has(name)) grouped.set(name, []);
+        grouped.get(name).push({ rule, index });
+      });
+      return Array.from(grouped, ([name, entries]) => ({ name, entries }));
+    }, [roadRules, roadCatalogById]);
     React.useEffect(() => {
       try {
         const loaded = JSON.parse(rulesJson || "[]");
@@ -1294,25 +1310,50 @@ const register = (moduleRegistry) => {
       });
     };
 
-    const activeRules = activeTab === "roads" ? roadRules : activeTab === "areas" ? areaRules : rules;
-    const rows = activeRules.map((rule, index) => activeTab === "roads"
-      ? h(RoadRuleRow, {
-        key: `roads-${rule.id}`, rule, rowIndex: index,
-        deleteRule: (id) => deleteRule(id, "roads"),
-        setRuleEnabled: (id, enabled) => setRuleEnabled(id, enabled, "roads"),
-        roadCatalogById,
-        surfaceCatalogById: catalogById,
-        surfaceParameters,
-        openSurfacePicker,
-        scaledFontSize: Math.round(13 * fontSize) / 100 + "rem",
-      })
-      : h(RuleRow, {
-        key: `${activeTab}-${rule.id}`, rule, ruleKind: activeTab, rowIndex: index,
-        deleteRule: (id) => deleteRule(id, activeTab),
-        setRuleEnabled: (id, enabled) => setRuleEnabled(id, enabled, activeTab),
-        openSurfacePicker, surfaceCatalogById: catalogById, areaCatalogById, surfaceParameters,
-        scaledFontSize: Math.round(13 * fontSize) / 100 + "rem",
+    const activeRules = activeTab === "areas" ? areaRules : rules;
+    const rows = activeRules.map((rule, index) => h(RuleRow, {
+      key: `${activeTab}-${rule.id}`, rule, ruleKind: activeTab, rowIndex: index,
+      deleteRule: (id) => deleteRule(id, activeTab),
+      setRuleEnabled: (id, enabled) => setRuleEnabled(id, enabled, activeTab),
+      openSurfacePicker, surfaceCatalogById: catalogById, areaCatalogById, surfaceParameters,
+      scaledFontSize: Math.round(13 * fontSize) / 100 + "rem",
+    }));
+    const roadRows = roadRuleGroups.map((group) => {
+      const collapsed = !!collapsedRoadRuleGroups[group.name];
+      const toggle = () => setCollapsedRoadRuleGroups((current) => ({
+        ...current,
+        [group.name]: !current[group.name],
       }));
+      const header = h("div", {
+        className: "atrRuleGroupHeader",
+        onClick: toggle,
+        role: "button",
+        tabIndex: 0,
+        "aria-expanded": !collapsed,
+        onKeyDown: (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggle();
+          }
+        },
+      },
+        h("span", { className: "atrPickerGroupArrow", "aria-hidden": true }, collapsed ? "▲" : "▼"),
+        h("strong", null, group.name),
+        h("span", { className: "atrPickerGroupCount" }, String(group.entries.length)));
+      return h("section", { key: group.name, className: "atrRuleGroupSection" },
+        header,
+        collapsed ? null : group.entries.map(({ rule, index }) => h(RoadRuleRow, {
+          key: `roads-${rule.id}`, rule, rowIndex: index,
+          deleteRule: (id) => deleteRule(id, "roads"),
+          setRuleEnabled: (id, enabled) => setRuleEnabled(id, enabled, "roads"),
+          roadCatalogById,
+          surfaceCatalogById: catalogById,
+          surfaceParameters,
+          openSurfacePicker,
+          scaledFontSize: Math.round(13 * fontSize) / 100 + "rem",
+        })));
+    });
+    const renderedRows = activeTab === "roads" ? roadRows : rows;
 
     const style = {
       left: Math.max(0, Math.min(position.x, window.innerWidth - 80)) + "px",
@@ -1424,7 +1465,7 @@ const register = (moduleRegistry) => {
         vertical: true,
         horizontal: false,
         useNewStyle: true,
-      }, rows)));
+      }, renderedRows)));
     const resizeCorners = h(React.Fragment, null,
       h("div", { className: "atrResizeCorner atrResizeLeft", onMouseDown: (event) => beginResize(event, true), title: "Drag this corner to resize" }),
       h("div", { className: "atrResizeCorner atrResizeRight", onMouseDown: (event) => beginResize(event), title: "Drag this corner to resize" }));
