@@ -93,6 +93,7 @@ namespace AutomaticTextureReplacer
     {
         public const int AtlasWidth = 2048;
         public const int AtlasHeight = 4096;
+        public const int TiledRoadAtlasWidth = 1024;
         public const string RoadEuCatalogId = "RoadAreaSet:RoadEU";
         public const string GravelRoadCatalogId = "RoadAreaSet:GravelRoad";
         public const string RailwayCatalogId = "RoadAreaSet:Railway";

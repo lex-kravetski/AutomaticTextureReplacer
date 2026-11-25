@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Colossal.IO.AssetDatabase;
 using Game;
@@ -180,61 +179,5 @@ namespace AutomaticTextureReplacer
             }
         }
 
-        private static void ExportTextures(Dictionary<string, TextureAsset> textures)
-        {
-            string root = Environment.GetEnvironmentVariable("CSII_USERDATAPATH");
-            if (string.IsNullOrWhiteSpace(root))
-                root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow", "Colossal Order", "Cities Skylines II");
-            string directory = Path.Combine(root, "ModsData", "Replacement Solutions", "textures");
-            try
-            {
-                Directory.CreateDirectory(directory);
-                int exported = 0;
-                foreach (KeyValuePair<string, TextureAsset> entry in textures)
-                {
-                    string file = Path.Combine(directory, Sanitize(entry.Key) + ".png");
-                    Texture2D texture = null;
-                    Texture2D readback = null;
-                    RenderTexture renderTarget = null;
-                    RenderTexture previous = RenderTexture.active;
-                    bool loaded = false;
-                    try
-                    {
-                        texture = entry.Value.Load<Texture2D>(0, TextureAsset.KeepOnCPU.Object);
-                        loaded = true;
-                        if (texture == null) throw new InvalidOperationException("TextureAsset returned no Texture2D");
-                        int width = texture.width;
-                        int height = texture.height;
-                        renderTarget = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-                        Graphics.Blit(texture, renderTarget);
-                        RenderTexture.active = renderTarget;
-                        readback = new Texture2D(width, height, TextureFormat.RGBA32, false, false);
-                        readback.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
-                        readback.Apply(false, false);
-                        File.WriteAllBytes(file, ImageConversion.EncodeToPNG(readback));
-                        exported++;
-                        /* Mod.Log.InfoFormat("Exported road texture: {0} ({1}x{2}) -> {3}", entry.Value.name, width, height, file) */;
-                    }
-                    catch (Exception) { /* Mod.Log.Error(exception, "Could not export road texture " + entry.Value.name + " [" + entry.Key + "]") */; }
-                    finally
-                    {
-                        RenderTexture.active = previous;
-                        if (renderTarget != null) RenderTexture.ReleaseTemporary(renderTarget);
-                        if (readback != null) UnityEngine.Object.Destroy(readback);
-                        if (loaded) entry.Value.Unload();
-                        if (texture != null) UnityEngine.Object.Destroy(texture);
-                    }
-                }
-                /* Mod.Log.InfoFormat("Four-Lane Divided Road texture export complete: uniqueTextures={0}, exported={1}, directory='{2}'", textures.Count, exported, directory) */;
-            }
-            catch (Exception) { /* Mod.Log.Error(exception, "Could not create the Four-Lane Divided Road texture export directory: " + directory) */; }
-        }
-
-        private static string Sanitize(string value)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return "texture";
-            foreach (char invalid in Path.GetInvalidFileNameChars()) value = value.Replace(invalid, '_');
-            return value.Replace(' ', '_');
-        }
     }
 }
