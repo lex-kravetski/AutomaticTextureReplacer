@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Colossal.IO.AssetDatabase;
+using Game.Prefabs;
 using UnityEngine;
 
 namespace AutomaticTextureReplacer
@@ -95,6 +96,8 @@ namespace AutomaticTextureReplacer
         public const string RoadEuCatalogId = "RoadAreaSet:RoadEU";
         public const string GravelRoadCatalogId = "RoadAreaSet:GravelRoad";
         public const string RailwayCatalogId = "RoadAreaSet:Railway";
+        public const string PedestrianPathCatalogId = "RoadAreaSet:PedestrianPath";
+        public const string PedestrianStreetCatalogId = "RoadAreaSet:PedestrianStreet";
         public const string DefiningTexturePrefix = "RoadEU_BaseColor_";
 
         // Small Road inventory: include only TextureAssets whose names begin with RoadEU_.
@@ -143,17 +146,78 @@ namespace AutomaticTextureReplacer
                 maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
         };
 
+        // Pedestrian paths use the PathwayPavement/Tallinn material and can
+        // also contain the same standalone gravel and tiled-road materials.
+        public static readonly IReadOnlyList<RoadAtlasRegion> TallinnSurface = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("tallinn", "Tallinn Surface", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        public static readonly IReadOnlyList<RoadAtlasRegion> TiledRoad = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("tiled", "Tiled Road", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        public static readonly IReadOnlyList<RoadAtlasRegion> TiledMedian = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("tiled-median", "Tiled Median", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        // TiledRoad_BaseColor/Normal/Mask are composite atlases used by the
+        // pedestrian-street material. The picker still exposes logical
+        // surfaces above; these regions describe where their replacements are
+        // written into the original atlas.
+        public static readonly IReadOnlyList<RoadAtlasRegion> TiledRoadAtlas = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("tiled-road-atlas-tiled", "Tiled", 0, 0, 386,
+                usesFullTextureHeight: true, scaleMode: RoadAtlasScaleMode.FitRegionWidth,
+                bleedRight: 34),
+            new RoadAtlasRegion("tiled-road-atlas-curb-1", "Curb", 448, 0, 33,
+                usesFullTextureHeight: true, bleedLeft: 29),
+            new RoadAtlasRegion("tiled-road-atlas-median", "Tiled Median", 481, 0, 189,
+                usesFullTextureHeight: true, scaleMode: RoadAtlasScaleMode.FitRegionWidth),
+            new RoadAtlasRegion("tiled-road-atlas-curb-2", "Curb", 670, 0, 32,
+                usesFullTextureHeight: true, bleedRight: 32),
+            new RoadAtlasRegion("tiled-road-atlas-tiled-fragment", "Tiled", 766, 0, 96,
+                usesFullTextureHeight: true, scaleMode: RoadAtlasScaleMode.FitRegionWidth,
+                bleedLeft: 32),
+            new RoadAtlasRegion("tiled-road-atlas-curb-3", "Curb", 862, 0, 32,
+                usesFullTextureHeight: true, bleedRight: 28),
+        };
+
+        public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianPathRegions = new List<RoadAtlasRegion>
+        {
+            TallinnSurface[0],
+            GravelRoad[0],
+            TiledRoad[0],
+            RoadEu.First(region => region.Id == "roadway"),
+        };
+
+        // A pedestrian street has the same replaceable road parts as a normal
+        // road. TiledRoad and TiledMedian are included as pedestrian-street
+        // surfaces.
+        public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianStreetRegions =
+            SelectableRoadRegions().Concat(TiledMedian).ToList();
+
         public static IEnumerable<RoadAtlasRegion> RegionsForCatalog(string catalogId)
         {
             if (catalogId == RoadEuCatalogId) return SelectableRoadRegions();
             if (catalogId == GravelRoadCatalogId) return GravelRoad;
             if (catalogId == RailwayCatalogId) return Railway;
+            if (catalogId == PedestrianPathCatalogId) return PedestrianPathRegions;
+            if (catalogId == PedestrianStreetCatalogId) return PedestrianStreetRegions;
             return Enumerable.Empty<RoadAtlasRegion>();
         }
 
         public static RoadAtlasRegion FindRegion(string id)
         {
-            return RoadEu.Concat(GravelRoad).Concat(Railway)
+            return RoadEu.Concat(GravelRoad).Concat(Railway).Concat(TallinnSurface).Concat(TiledRoad).Concat(TiledMedian)
                 .FirstOrDefault(region => string.Equals(region.Id, id, StringComparison.Ordinal));
         }
 
@@ -164,10 +228,10 @@ namespace AutomaticTextureReplacer
 
         public static IEnumerable<RoadAtlasRegion> SelectableRoadRegions()
         {
-            string[] order = { "roadway", "sidewalk", "grass", "inner-curb", "median" };
+            string[] order = { "roadway", "tiled", "sidewalk", "grass", "inner-curb", "median" };
             foreach (string id in order)
             {
-                RoadAtlasRegion region = RoadEu.FirstOrDefault(item => item.Id == id);
+                RoadAtlasRegion region = FindRegion(id);
                 if (IsSelectableRoadRegion(region)) yield return region;
             }
         }
@@ -178,6 +242,49 @@ namespace AutomaticTextureReplacer
             // exposes one curb surface. The inner-curb source is written to
             // both the inner- and outer-curb atlas positions.
             return destinationRegionId == "outer-curb" ? "inner-curb" : destinationRegionId;
+        }
+    }
+
+    internal static class RoadPrefabPurpose
+    {
+        private const ulong Gravel = 0x20;
+        private const ulong Tiled = 0x40;
+        private const ulong Pathway = 0x200;
+
+        public static bool IsPathway(NetGeometryPrefab geometry)
+        {
+            return geometry is PathwayPrefab || HasCategory(geometry, Pathway);
+        }
+
+        public static bool IsGravel(NetGeometryPrefab geometry)
+        {
+            return HasCategory(geometry, Gravel);
+        }
+
+        public static bool IsTiled(NetGeometryPrefab geometry)
+        {
+            return HasCategory(geometry, Tiled);
+        }
+
+        private static bool HasCategory(NetGeometryPrefab geometry, ulong category)
+        {
+            if (geometry == null) return false;
+            try
+            {
+                System.Reflection.PropertyInfo configProperty = geometry.GetType().GetProperty(
+                    "Config", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                object config = configProperty?.CanRead == true ? configProperty.GetValue(geometry) : null;
+                System.Reflection.PropertyInfo categoryProperty = config?.GetType().GetProperty(
+                    "Category", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                object value = categoryProperty?.CanRead == true ? categoryProperty.GetValue(config) : null;
+                return value != null && (Convert.ToUInt64(value) & category) != 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
     }
 

@@ -285,6 +285,16 @@ namespace AutomaticTextureReplacer
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", colorProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", normalProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", maskProperty);
+                // Tiled materials exist in both world-space and atlas-backed
+                // variants. Keep aliases for the atlas slots as well, so a
+                // Tiled Median piece is replaced regardless of which shader
+                // variant the game selected for that piece.
+                if (sourceRegionId == "tiled" || sourceRegionId == "tiled-median")
+                {
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", "_BaseColorMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", "_NormalMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", "_MaskMap");
+                }
             }
 
             /* Mod.Log.InfoFormat("Road texture inputs captured without atlas baking: ruleId='{0}', mappedRegions={1}",
