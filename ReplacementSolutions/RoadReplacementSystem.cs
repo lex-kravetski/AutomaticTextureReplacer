@@ -107,12 +107,16 @@ namespace AutomaticTextureReplacer
             public readonly Dictionary<string, NetSectionPrefab> Sections = new Dictionary<string, NetSectionPrefab>(StringComparer.Ordinal);
             public readonly Dictionary<string, NetGeometryPrefab> Roads = new Dictionary<string, NetGeometryPrefab>(StringComparer.Ordinal);
             public readonly Dictionary<string, Entity> RoadEntities = new Dictionary<string, Entity>(StringComparer.Ordinal);
+            public readonly HashSet<string> PreparedSourceRoads = new HashSet<string>(StringComparer.Ordinal);
             public readonly Dictionary<Entity, Entity> RoadSources = new Dictionary<Entity, Entity>();
             public readonly Dictionary<string, SurfaceAsset> Materials = new Dictionary<string, SurfaceAsset>(StringComparer.Ordinal);
             public readonly Dictionary<string, TextureAsset> CapturedTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
             public readonly Dictionary<string, string[]> PieceAreas = new Dictionary<string, string[]>(StringComparer.Ordinal);
             public readonly List<PrefabBase> RegisteredPrefabs = new List<PrefabBase>();
             public readonly Dictionary<PrefabBase, Entity> PrefabEntities = new Dictionary<PrefabBase, Entity>();
+            public readonly HashSet<Entity> PendingCompositionCacheRoads = new HashSet<Entity>();
+            public bool PrefabsBuilt;
+            public bool PrefabsPrepared;
             public bool CleanupStarted;
             public int CleanupPrefabCount;
             public readonly List<Entity> CleanupPrefabEntities = new List<Entity>();
@@ -416,6 +420,11 @@ namespace AutomaticTextureReplacer
         internal int PatchTransitionLanesBeforeLaneSystem()
         {
             int changedLanes = 0;
+            var originalsByReplacement = new Dictionary<Entity, Entity>();
+            foreach (RulePrefabCache knownCache in m_ReplacementCachesByRule.Values.Concat(m_RetiredReplacementCaches))
+                foreach (KeyValuePair<Entity, Entity> mapping in knownCache.TransitionLanePrefabs)
+                    originalsByReplacement[mapping.Value] = mapping.Key;
+            if (originalsByReplacement.Count == 0) return 0;
             using (NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp))
             {
                 foreach (Entity road in roads)
@@ -425,10 +434,9 @@ namespace AutomaticTextureReplacer
                         continue;
 
                     Entity roadPrefab = EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
-                    RulePrefabCache cache = m_ReplacementCachesByRule.Values.FirstOrDefault(candidate =>
+                    RulePrefabCache cache = m_ReplacementCachesByRule.Values.Concat(m_RetiredReplacementCaches).FirstOrDefault(candidate =>
                         candidate.RoadEntities.Values.Contains(roadPrefab));
-                    if (cache == null || cache.TransitionLanePrefabs.Count == 0 ||
-                        !EntityManager.HasBuffer<Game.Net.SubLane>(road)) continue;
+                    if (!EntityManager.HasBuffer<Game.Net.SubLane>(road)) continue;
 
                     Game.Net.SubLane[] subLanes;
                     using (NativeArray<Game.Net.SubLane> snapshot = EntityManager.GetBuffer<Game.Net.SubLane>(road, true).ToNativeArray(Allocator.Temp))
@@ -440,8 +448,13 @@ namespace AutomaticTextureReplacer
                             continue;
 
                         PrefabRef lanePrefabRef = EntityManager.GetComponentData<PrefabRef>(laneEntity);
-                        if (!cache.TransitionLanePrefabs.TryGetValue(lanePrefabRef.m_Prefab,
-                                out Entity replacementLane) || !EntityManager.Exists(replacementLane))
+                        Entity currentLane = lanePrefabRef.m_Prefab;
+                        Entity originalLane = originalsByReplacement.TryGetValue(currentLane, out Entity source)
+                            ? source : currentLane;
+                        Entity replacementLane = originalLane;
+                        if (cache != null && cache.TransitionLanePrefabs.TryGetValue(originalLane, out Entity mappedLane))
+                            replacementLane = mappedLane;
+                        if (replacementLane == currentLane || !EntityManager.Exists(replacementLane))
                             continue;
 
                         if (!EntityManager.HasBuffer<Game.Prefabs.SubMesh>(replacementLane)) continue;
@@ -461,7 +474,7 @@ namespace AutomaticTextureReplacer
                             EntityManager.AddComponent<BatchesUpdated>(laneEntity);
                         changedLanes++;
                         Mod.Log.InfoFormat(
-                            "Road transition live sublane patched before LaneSystem: road={0}, lane={1}, sourcePrefab='{2}', replacementPrefab='{3}'",
+                            "Road transition live sublane updated: road={0}, lane={1}, sourcePrefab='{2}', targetPrefab='{3}'",
                             road, laneEntity, m_PrefabSystem.GetPrefabName(sourceLane),
                             m_PrefabSystem.GetPrefabName(replacementLane));
                     }
@@ -469,7 +482,7 @@ namespace AutomaticTextureReplacer
             }
 
             if (changedLanes > 0)
-                Mod.Log.InfoFormat("Road transition live sublanes patched before LaneSystem: lanes={0}",
+                Mod.Log.InfoFormat("Road transition live sublanes updated: lanes={0}",
                     changedLanes);
             return changedLanes;
         }
@@ -1040,7 +1053,7 @@ namespace AutomaticTextureReplacer
 
             SetDiagnosticDetail("A1: definitions");
             int pendingBefore = m_PendingDefinitionUpdates.Count;
-            ApplyCachedRule(
+            ApplyReplacement(
                 m_DiagnosticPreparedRule,
                 null,
                 m_DiagnosticPreparedSourceRoadByCurrentPrefab,
@@ -1121,6 +1134,18 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
+            if (cache.PrefabsBuilt && !cache.PrefabsPrepared &&
+                !FinalizeRulePrefabPreparation(cache))
+                return;
+
+            if (TryGetPreparedReplacementRoads(sourceRoadsInUse, cache, out Dictionary<Entity, Entity> cachedReplacementRoads))
+            {
+                Mod.Log.InfoFormat("Road replacement applying prepared prefabs: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
+                    rule.id, sourceRoadsInUse.Count, cachedReplacementRoads.Count);
+                ApplyReplacement(rule, onlyRoads, sourceRoadByCurrentPrefab, cachedReplacementRoads, timing);
+                return;
+            }
+
             if (IsDiagnosticActive())
             {
                 BeginDiagnosticPrefabBuild(rule, onlyRoads, timing, sourceRoadsInUse,
@@ -1128,10 +1153,23 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
+            if (PrepareRulePrefabs(rule, sourceRoadsInUse, cache, timing,
+                    out Dictionary<Entity, Entity> preparedReplacementRoads))
+                ApplyReplacement(rule, onlyRoads, sourceRoadByCurrentPrefab, preparedReplacementRoads, timing);
+        }
+
+        private bool PrepareRulePrefabs(
+            RoadTextureRule rule,
+            HashSet<Entity> sourceRoadsInUse,
+            RulePrefabCache cache,
+            ReplacementTiming timing,
+            out Dictionary<Entity, Entity> replacementRoads)
+        {
+            replacementRoads = new Dictionary<Entity, Entity>();
             Stopwatch prefabCreationTimer = Stopwatch.StartNew();
             int registeredPrefabsBefore = cache.RegisteredPrefabs.Count;
             Stopwatch piecePrefabCreationTimer = Stopwatch.StartNew();
-                SetDiagnosticDetail("Prep: pieces");
+            SetDiagnosticDetail("Prep: pieces");
             Dictionary<Entity, Entity> replacementPieces = BuildReplacementPieces(rule, sourceRoadsInUse, cache, timing);
             piecePrefabCreationTimer.Stop();
             timing.PiecePrefabCreationMilliseconds += piecePrefabCreationTimer.Elapsed.TotalMilliseconds;
@@ -1140,37 +1178,75 @@ namespace AutomaticTextureReplacer
                 prefabCreationTimer.Stop();
                 timing.PrefabCreationMilliseconds += prefabCreationTimer.Elapsed.TotalMilliseconds;
                 timing.PrefabsCreated += cache.RegisteredPrefabs.Count - registeredPrefabsBefore;
-                /* Mod.Log.WarnFormat("Road rule produced no replacement piece prefabs: ruleId='{0}'", rule.id) */;
+                foreach (Entity sourceRoad in sourceRoadsInUse)
+                    if (m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(sourceRoad, out NetGeometryPrefab geometry) && geometry != null)
+                        cache.PreparedSourceRoads.Add(geometry.GetPrefabID().ToString());
+                cache.PrefabsPrepared = true;
                 CompleteReplacementTiming(rule.id, timing, 0);
-                return;
+                return true;
             }
+
             Stopwatch roadPrefabCreationTimer = Stopwatch.StartNew();
             SetDiagnosticDetail("Prep: sections");
-            Dictionary<Entity, Entity> replacementRoads = BuildReplacementRoadPrefabs(rule, sourceRoadsInUse, cache, replacementPieces, timing);
+            replacementRoads = BuildReplacementRoadPrefabs(rule, sourceRoadsInUse, cache, replacementPieces, timing);
+            cache.PendingCompositionCacheRoads.UnionWith(replacementRoads.Values);
             roadPrefabCreationTimer.Stop();
             timing.RoadPrefabCreationMilliseconds += roadPrefabCreationTimer.Elapsed.TotalMilliseconds;
             prefabCreationTimer.Stop();
             timing.PrefabCreationMilliseconds += prefabCreationTimer.Elapsed.TotalMilliseconds;
             timing.PrefabsCreated += cache.RegisteredPrefabs.Count - registeredPrefabsBefore;
+            cache.PrefabsBuilt = true;
             if (m_RuntimePrefabsPendingUpdate)
             {
                 QueueReplacementInternal(rule.id.ToString(), Mod.Settings?.RoadRulesJson ?? "[]", "prefab-update-retry", timing);
-                /* Mod.Log.InfoFormat("Road replacement deferred one frame: ruleId='{0}'; runtime prefab additions/updates will be processed by the normal PrefabUpdate phase before PrefabRef changes",
-                    rule.id) */;
-                return;
+                return false;
             }
 
             // No road definitions are created in the prefab-building phase.
-            // This is the only path that is allowed to start a road update,
-            // and it is reached only after every required prefab is already
-            // present in the rule cache.
-            ClearReplacementPrefabCompositionCaches(replacementRoads.Values);
-            SetDiagnosticDetail("Prep: roads");
-            ApplyCachedRule(rule, onlyRoads, sourceRoadByCurrentPrefab, replacementRoads, timing);
-            SetDiagnosticDetail("Prep ready");
+            // The separate ApplyReplacement call below is the only path that
+            // starts a live road update.
+            FinalizeRulePrefabPreparation(cache);
+            Mod.Log.InfoFormat("Road replacement prefab preparation completed: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
+                rule.id, sourceRoadsInUse.Count, replacementRoads.Count);
+            return true;
         }
 
-        private void ApplyCachedRule(
+        private bool FinalizeRulePrefabPreparation(RulePrefabCache cache)
+        {
+            if (m_RuntimePrefabsPendingUpdate)
+                return false;
+
+            ClearReplacementPrefabCompositionCaches(cache.PendingCompositionCacheRoads);
+            cache.PendingCompositionCacheRoads.Clear();
+            cache.PrefabsPrepared = true;
+            return true;
+        }
+
+        private bool TryGetPreparedReplacementRoads(
+            HashSet<Entity> sourceRoadsInUse,
+            RulePrefabCache cache,
+            out Dictionary<Entity, Entity> replacementRoads)
+        {
+            replacementRoads = new Dictionary<Entity, Entity>();
+            if (!cache.PrefabsPrepared)
+                return false;
+
+            foreach (Entity sourceRoad in sourceRoadsInUse)
+            {
+                if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(sourceRoad, out NetGeometryPrefab geometry) || geometry == null)
+                    return false;
+                string sourceKey = geometry.GetPrefabID().ToString();
+                if (!cache.PreparedSourceRoads.Contains(sourceKey))
+                    return false;
+                if (cache.RoadEntities.TryGetValue(sourceKey, out Entity replacementEntity) &&
+                    EntityManager.Exists(replacementEntity))
+                    replacementRoads[sourceRoad] = replacementEntity;
+            }
+
+            return true;
+        }
+
+        private void ApplyReplacement(
             RoadTextureRule rule,
             HashSet<Entity> onlyRoads,
             Dictionary<Entity, Entity> sourceRoadByCurrentPrefab,
@@ -1462,13 +1538,21 @@ namespace AutomaticTextureReplacer
         private bool HasRoadUsingReplacementCache(RulePrefabCache cache)
         {
             var replacementRoadEntities = new HashSet<Entity>(cache.RoadEntities.Values);
-            if (replacementRoadEntities.Count == 0) return false;
+            var replacementLaneEntities = new HashSet<Entity>(cache.TransitionLanePrefabs.Values);
             using (NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp))
             {
                 foreach (Entity road in roads)
+                {
                     if (EntityManager.Exists(road) && EntityManager.HasComponent<PrefabRef>(road) &&
                         replacementRoadEntities.Contains(EntityManager.GetComponentData<PrefabRef>(road).m_Prefab))
                         return true;
+                    if (!EntityManager.Exists(road) || !EntityManager.HasBuffer<Game.Net.SubLane>(road)) continue;
+                    foreach (Game.Net.SubLane subLane in EntityManager.GetBuffer<Game.Net.SubLane>(road, true))
+                        if (EntityManager.Exists(subLane.m_SubLane) &&
+                            EntityManager.HasComponent<PrefabRef>(subLane.m_SubLane) &&
+                            replacementLaneEntities.Contains(EntityManager.GetComponentData<PrefabRef>(subLane.m_SubLane).m_Prefab))
+                            return true;
+                }
             }
             return false;
         }
@@ -2471,7 +2555,10 @@ namespace AutomaticTextureReplacer
         {
             string cacheKey = source.GetPrefabID().ToString();
             if (cache.Roads.TryGetValue(cacheKey, out NetGeometryPrefab cached) && cached != null)
+            {
+                cache.PreparedSourceRoads.Add(cacheKey);
                 return cached;
+            }
 
             var replacementSections = new NetSectionInfo[source.m_Sections?.Length ?? 0];
             bool changed = false;
@@ -2503,7 +2590,13 @@ namespace AutomaticTextureReplacer
             }
 
             if (!changed)
+            {
+                // This source was examined and has no matching replacement
+                // pieces. Remember that result so a later Replace only applies
+                // the already prepared cache instead of rebuilding it.
+                cache.PreparedSourceRoads.Add(cacheKey);
                 return source;
+            }
 
             string sourceName = source.name;
             if (string.IsNullOrWhiteSpace(sourceName) && m_PrefabSystem.TryGetEntity(source, out Entity sourceEntity))
@@ -2538,6 +2631,7 @@ namespace AutomaticTextureReplacer
             cache.RegisteredPrefabs.Add(clone);
             cache.PrefabEntities[clone] = cloneEntity;
             m_RuntimePrefabsPendingUpdate = true;
+            cache.PreparedSourceRoads.Add(cacheKey);
             addedPrefab = true;
             timing.RoadPrefabsCreated++;
             /* Mod.Log.InfoFormat("Road replacement prefab created: ruleId='{0}', source='{1}', sourceId='{2}', clone='{3}', cloneId='{4}', sections={5}",
