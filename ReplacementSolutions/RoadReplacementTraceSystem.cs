@@ -18,7 +18,11 @@ namespace AutomaticTextureReplacer
     // are taken only from MeshBatch entries attached to its tracked entities.
     public sealed partial class RoadReplacementTraceSystem : GameSystemBase
     {
+        // The detailed composition audit can traverse thousands of meshes and
+        // materials in one frame. Enable only when investigating rendering.
+        private static readonly bool DetailedRenderDiagnostics = false;
         private readonly Dictionary<Entity, Entity> m_Roads = new Dictionary<Entity, Entity>();
+        private readonly HashSet<Entity> m_RailwayRoads = new HashSet<Entity>();
         private readonly List<Entity> m_Temporary = new List<Entity>();
         private BatchManagerSystem m_Batches;
         private BatchMeshSystem m_Meshes;
@@ -42,20 +46,24 @@ namespace AutomaticTextureReplacer
                 ComponentType.ReadOnly<MeshBatch>());
         }
 
-        internal void Track(Entity road, Entity target)
+        internal bool RailwayOnly => m_Roads.Count != 0 && m_RailwayRoads.Count == m_Roads.Count;
+
+        internal void Track(Entity road, Entity target, bool railway)
         {
             if (m_Roads.Count == 0 || m_CommitFrame >= 0)
             {
                 m_Roads.Clear();
+                m_RailwayRoads.Clear();
                 m_Temporary.Clear();
                 m_CommitFrame = -1;
                 m_StartFrame = UnityEngine.Time.frameCount;
                 m_LastFrame = -1;
                 m_CompositionAuditLogged = false;
                 m_Sequence++;
-                Mod.Log.InfoFormat("Road render trace start: id={0}, frame={1}", m_Sequence, m_StartFrame);
+                if (!railway) Mod.Log.InfoFormat("Road render trace start: id={0}, frame={1}", m_Sequence, m_StartFrame);
             }
             m_Roads[road] = target;
+            if (railway) m_RailwayRoads.Add(road); else m_RailwayRoads.Remove(road);
         }
 
         internal void SetTemporaryEdges(NativeArray<Entity> edges)
@@ -84,7 +92,7 @@ namespace AutomaticTextureReplacer
                     EntityManager.AddComponent<BatchesUpdated>(road);
                 revealed++;
             }
-            if (revealed > 0)
+            if (revealed > 0 && !RailwayOnly)
                 Mod.Log.InfoFormat("Road render visibility preserved: id={0}, frame={1}, originalsRevealed={2}",
                     m_Sequence, UnityEngine.Time.frameCount, revealed);
         }
@@ -97,16 +105,17 @@ namespace AutomaticTextureReplacer
             if ((m_CommitFrame >= 0 && UnityEngine.Time.frameCount - m_CommitFrame >= 20) ||
                 UnityEngine.Time.frameCount - m_StartFrame >= 180)
             {
-                Mod.Log.InfoFormat("Road render trace end: id={0}, frame={1}, committed={2}",
+                if (!RailwayOnly) Mod.Log.InfoFormat("Road render trace end: id={0}, frame={1}, committed={2}",
                     m_Sequence, UnityEngine.Time.frameCount, m_CommitFrame >= 0);
                 m_Roads.Clear();
+                m_RailwayRoads.Clear();
                 m_Temporary.Clear();
             }
         }
 
         internal void Capture(string stage)
         {
-            if (m_Roads.Count == 0) return;
+            if (!DetailedRenderDiagnostics || m_Roads.Count == 0 || RailwayOnly) return;
             int exists = 0, hidden = 0, target = 0, updated = 0, withBatches = 0, tempExists = 0, tempHidden = 0, tempWithBatches = 0;
             var groups = new HashSet<int>();
             foreach (var pair in m_Roads)
@@ -183,6 +192,7 @@ namespace AutomaticTextureReplacer
             foreach (KeyValuePair<Entity, Entity> trackedRoad in m_Roads)
             {
                 Entity road = trackedRoad.Key;
+                if (m_RailwayRoads.Contains(road)) continue;
                 if (!EntityManager.Exists(road) || !EntityManager.HasComponent<Composition>(road)) continue;
 
                 string prefabName = "<no prefab>";

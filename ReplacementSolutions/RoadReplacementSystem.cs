@@ -57,6 +57,7 @@ namespace AutomaticTextureReplacer
         {
             public readonly Stopwatch Total = Stopwatch.StartNew();
             public readonly string Origin;
+            public bool IsRailway;
             public double RequestQueueWaitMilliseconds;
             public double RuleParseMilliseconds;
             public double SourcePrefabResolveMilliseconds;
@@ -95,6 +96,7 @@ namespace AutomaticTextureReplacer
         private sealed class RulePrefabCache
         {
             public int RuleId;
+            public bool IsRailway;
             public string VariantKey;
             public ILocalAssetDatabase RuntimeAssetDatabase;
             public Task RuntimeAssetDatabaseRegistration;
@@ -1068,6 +1070,8 @@ namespace AutomaticTextureReplacer
         private void ApplyRule(RoadTextureRule rule, HashSet<Entity> onlyRoads, ReplacementTiming timing = null)
         {
             timing ??= new ReplacementTiming("also-new-roads");
+            timing.IsRailway = (rule.roadAreaReplacements?.ContainsKey("rail") ?? false) ||
+                (rule.sourceRoadIds?.Contains(RoadAtlasRegions.RailwayCatalogId) ?? false);
             Stopwatch sourcePrefabResolveTimer = Stopwatch.StartNew();
             HashSet<Entity> sourceRoads = ResolveSourceRoadPrefabs(rule);
             sourcePrefabResolveTimer.Stop();
@@ -1125,6 +1129,7 @@ namespace AutomaticTextureReplacer
 
             string variantKey = GetRuleVariantKey(rule);
             RulePrefabCache cache = GetOrCreateRuleCache(rule.id, variantKey);
+            cache.IsRailway = timing.IsRailway;
             if (!EnsureRuleAssetDatabaseReady(cache))
             {
                 if (!cache.RuntimeAssetDatabaseFailed)
@@ -1140,8 +1145,9 @@ namespace AutomaticTextureReplacer
 
             if (TryGetPreparedReplacementRoads(sourceRoadsInUse, cache, out Dictionary<Entity, Entity> cachedReplacementRoads))
             {
-                Mod.Log.InfoFormat("Road replacement applying prepared prefabs: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
-                    rule.id, sourceRoadsInUse.Count, cachedReplacementRoads.Count);
+                if (!timing.IsRailway)
+                    Mod.Log.InfoFormat("Road replacement applying prepared prefabs: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
+                        rule.id, sourceRoadsInUse.Count, cachedReplacementRoads.Count);
                 ApplyReplacement(rule, onlyRoads, sourceRoadByCurrentPrefab, cachedReplacementRoads, timing);
                 return;
             }
@@ -1206,8 +1212,9 @@ namespace AutomaticTextureReplacer
             // The separate ApplyReplacement call below is the only path that
             // starts a live road update.
             FinalizeRulePrefabPreparation(cache);
-            Mod.Log.InfoFormat("Road replacement prefab preparation completed: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
-                rule.id, sourceRoadsInUse.Count, replacementRoads.Count);
+            if (!timing.IsRailway)
+                Mod.Log.InfoFormat("Road replacement prefab preparation completed: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
+                    rule.id, sourceRoadsInUse.Count, replacementRoads.Count);
             return true;
         }
 
@@ -1322,8 +1329,9 @@ namespace AutomaticTextureReplacer
             roadPrefabReplacementTimer.Stop();
             timing.RoadPrefabReplacementMilliseconds += roadPrefabReplacementTimer.Elapsed.TotalMilliseconds;
 
-            Mod.Log.InfoFormat("Road replacement definitions queued: roadsChanged={0}, definitions={1}, compositionCachesCleared={2}",
-                roadsChanged, roadsToUpdate.Count, 0);
+            if (!timing.IsRailway)
+                Mod.Log.InfoFormat("Road replacement definitions queued: roadsChanged={0}, definitions={1}, compositionCachesCleared={2}",
+                    roadsChanged, roadsToUpdate.Count, 0);
             CompleteReplacementTiming(rule.id, timing, roadsChanged);
         }
 
@@ -1331,6 +1339,7 @@ namespace AutomaticTextureReplacer
         {
             if (timing == null || !timing.Total.IsRunning) return;
             timing.Total.Stop();
+            if (timing.IsRailway) return;
             double totalMilliseconds = timing.Total.Elapsed.TotalMilliseconds;
             double measuredMilliseconds = timing.RequestQueueWaitMilliseconds + timing.RuleParseMilliseconds +
                 timing.SourcePrefabResolveMilliseconds + timing.RoadDiscoveryMilliseconds + timing.PrefabCreationMilliseconds +
@@ -1377,7 +1386,7 @@ namespace AutomaticTextureReplacer
         private static void RecordPrefabClone(ReplacementTiming timing, string kind, PrefabBase source,
             double milliseconds)
         {
-            if (timing == null || source == null) return;
+            if (timing == null || timing.IsRailway || source == null) return;
             ComponentBase[] components = source.components?.Where(component => component != null).ToArray() ??
                 Array.Empty<ComponentBase>();
             timing.CloneSamples.Add(new PrefabCloneSample
@@ -1480,8 +1489,9 @@ namespace AutomaticTextureReplacer
                                 removalFailed = true;
                                 break;
                             }
-                            Mod.Log.InfoFormat("Road replacement prefab removed: name='{0}', entity={1}, ruleId={2}",
-                                prefab.name, prefabEntity, cache.RuleId);
+                            if (!cache.IsRailway)
+                                Mod.Log.InfoFormat("Road replacement prefab removed: name='{0}', entity={1}, ruleId={2}",
+                                    prefab.name, prefabEntity, cache.RuleId);
                         }
                         UnityEngine.Object.Destroy(prefab);
                     }
@@ -1529,8 +1539,9 @@ namespace AutomaticTextureReplacer
                     }
                     cache.RuntimeAssetDatabase = null;
                 }
-                Mod.Log.InfoFormat("Road replacement prefab cache collected: ruleId={0}, prefabsRemoved={1}",
-                    cache.RuleId, cache.CleanupPrefabCount);
+                if (!cache.IsRailway)
+                    Mod.Log.InfoFormat("Road replacement prefab cache collected: ruleId={0}, prefabsRemoved={1}",
+                        cache.RuleId, cache.CleanupPrefabCount);
                 m_RetiredReplacementCaches.RemoveAt(i);
             }
         }
@@ -1698,7 +1709,9 @@ namespace AutomaticTextureReplacer
             // definitions created during this PrefabUpdate pass are signalled
             // together by DispatchPendingDefinitionUpdates().
             m_PendingDefinitionUpdates.Add(definition);
-            World.GetOrCreateSystemManaged<RoadReplacementTraceSystem>().Track(road, replacementRoadPrefab);
+            bool railway = m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(replacementRoadPrefab, out NetGeometryPrefab roadGeometry) &&
+                roadGeometry != null && MatchesRoadSourceCategory(replacementRoadPrefab, roadGeometry, RoadAtlasRegions.RailwayCatalogId);
+            World.GetOrCreateSystemManaged<RoadReplacementTraceSystem>().Track(road, replacementRoadPrefab, railway);
             return true;
         }
 
@@ -1805,7 +1818,7 @@ namespace AutomaticTextureReplacer
                             {
                                 laneInfo.m_Lane = replacementLaneEntity;
                                 laneBufferChanged = true;
-                                Mod.Log.InfoFormat("Road piece ECS lane texture replacement: piece='{0}', lane='{1}', replacement='{2}'",
+                                if (!timing.IsRailway) Mod.Log.InfoFormat("Road piece ECS lane texture replacement: piece='{0}', lane='{1}', replacement='{2}'",
                                     sourcePiece.name, laneGeometry.name, replacementLane.name);
                             }
                         }
@@ -1830,7 +1843,7 @@ namespace AutomaticTextureReplacer
                             {
                                 replacementLane = candidate;
                                 lanesChanged = true;
-                                Mod.Log.InfoFormat("Road piece lane texture replacement: piece='{0}', lane='{1}', replacement='{2}'",
+                                if (!timing.IsRailway) Mod.Log.InfoFormat("Road piece lane texture replacement: piece='{0}', lane='{1}', replacement='{2}'",
                                     sourcePiece.name, laneGeometry.name, candidate.name);
                             }
                         }
@@ -1848,7 +1861,7 @@ namespace AutomaticTextureReplacer
                 if (sourcePiece.TryGet<NetPieceCrosswalk>(out NetPieceCrosswalk crosswalk))
                 {
                     sourceCrosswalkLane = crosswalk.m_Lane as NetLaneGeometryPrefab;
-                    Mod.Log.InfoFormat("Road crosswalk source component: piece='{0}', lane='{1}', laneType='{2}', meshes={3}",
+                    if (!timing.IsRailway) Mod.Log.InfoFormat("Road crosswalk source component: piece='{0}', lane='{1}', laneType='{2}', meshes={3}",
                         sourcePiece.name, crosswalk.m_Lane?.name ?? "<null>",
                         crosswalk.m_Lane?.GetType().Name ?? "<null>", sourceCrosswalkLane?.m_Meshes?.Length ?? 0);
                     if (sourceCrosswalkLane != null)
@@ -1862,7 +1875,7 @@ namespace AutomaticTextureReplacer
                         out NetLaneGeometryPrefab lane) && lane != null)
                     {
                         sourceCrosswalkLane = lane;
-                        Mod.Log.InfoFormat("Road crosswalk source data resolved from prefab entity: piece='{0}', lane='{1}', meshes={2}",
+                        if (!timing.IsRailway) Mod.Log.InfoFormat("Road crosswalk source data resolved from prefab entity: piece='{0}', lane='{1}', meshes={2}",
                             sourcePiece.name, lane.name, lane.m_Meshes?.Length ?? 0);
                         replacementCrosswalkLane = GetOrCreateReplacementCrosswalkLane(
                             rule.id, cache, lane, ref addedPrefab, timing);
@@ -1913,10 +1926,10 @@ namespace AutomaticTextureReplacer
                 string[] areas = cache.PieceAreas.TryGetValue(cacheKey, out string[] cachedAreas)
                     ? cachedAreas
                     : Array.Empty<string>();
-                Mod.Log.InfoFormat("Road piece prefab created: source='{0}', area='{1}', sourceUV={2}, replacementUV={3}",
+                if (!timing.IsRailway) Mod.Log.InfoFormat("Road piece prefab created: source='{0}', area='{1}', sourceUV={2}, replacementUV={3}",
                     sourcePiece.name, areas.Length == 0 ? "none" : string.Join("+", areas),
                     DescribePrefabUv(sourcePiece), DescribePrefabUv(clone));
-                Mod.Log.InfoFormat("Road piece material inventory: source='{0}', prefabId='{1}', area='{2}', sourceUV={3}, sourceSlots=[{4}], replacementSlots=[{5}]",
+                if (!timing.IsRailway) Mod.Log.InfoFormat("Road piece material inventory: source='{0}', prefabId='{1}', area='{2}', sourceUV={3}, sourceSlots=[{4}], replacementSlots=[{5}]",
                     sourcePiece.name, sourcePiece.GetPrefabID(),
                     areas.Length == 0 ? "none" : string.Join("+", areas), DescribePrefabUv(sourcePiece),
                     DescribeRoadPieceTextureSlots(sourcePiece.surfaceAssets),
@@ -1997,13 +2010,13 @@ namespace AutomaticTextureReplacer
             {
                 NetLaneMeshInfo sourceInfo = sourceMeshes[index];
                 if (sourceInfo == null) continue;
-                Mod.Log.InfoFormat("Road crosswalk lane mesh candidate: lane='{0}', mesh='{1}', uvRegions={2}, slots=[{3}]",
+                if (!timing.IsRailway) Mod.Log.InfoFormat("Road crosswalk lane mesh candidate: lane='{0}', mesh='{1}', uvRegions={2}, slots=[{3}]",
                     source.name, sourceInfo.m_Mesh?.name ?? "<null>",
                     DescribeTiledTransitionUvRegions(sourceInfo.m_Mesh),
                     DescribeRoadPieceTextureSlots(sourceInfo.m_Mesh?.surfaceAssets));
                 RenderPrefab replacementMesh = sourceInfo.m_Mesh == null ? null :
                     GetOrCreateReplacementLodPrefab(ruleId, cache, sourceInfo.m_Mesh, ref addedPrefab, timing);
-                Mod.Log.InfoFormat("Road crosswalk lane mesh result: lane='{0}', source='{1}', replacement='{2}', changed={3}",
+                if (!timing.IsRailway) Mod.Log.InfoFormat("Road crosswalk lane mesh result: lane='{0}', source='{1}', replacement='{2}', changed={3}",
                     source.name, sourceInfo.m_Mesh?.name ?? "<null>", replacementMesh?.name ?? "<null>",
                     replacementMesh != null && replacementMesh != sourceInfo.m_Mesh);
                 replacementMeshes[index] = new NetLaneMeshInfo
@@ -2035,7 +2048,7 @@ namespace AutomaticTextureReplacer
                         {
                             replacementLane = replacement;
                             changed = true;
-                            Mod.Log.InfoFormat("Road auxiliary transition lane replacement: parent='{0}', source='{1}', replacement='{2}'",
+                            if (!timing.IsRailway) Mod.Log.InfoFormat("Road auxiliary transition lane replacement: parent='{0}', source='{1}', replacement='{2}'",
                                 source.name, child.name, replacement.name);
                         }
                     }
@@ -2101,7 +2114,7 @@ namespace AutomaticTextureReplacer
                 cache.TransitionLanePrefabs[originalSourceEntity] = cloneEntity;
             m_RuntimePrefabsPendingUpdate = true;
             addedPrefab = true;
-            Mod.Log.InfoFormat("Road crosswalk lane prefab created: source='{0}', replacement='{1}', meshes={2}",
+            if (!timing.IsRailway) Mod.Log.InfoFormat("Road crosswalk lane prefab created: source='{0}', replacement='{1}', meshes={2}",
                 source.name, clone.name, replacementMeshes.Count(mesh => mesh?.m_Mesh != null));
             return clone;
         }
@@ -2125,7 +2138,7 @@ namespace AutomaticTextureReplacer
                     {
                         replacementLane = replacement;
                         changed = true;
-                        Mod.Log.InfoFormat("Road secondary transition lane replacement: parent='{0}', side='left/right', source='{1}', replacement='{2}'",
+                        if (!timing.IsRailway) Mod.Log.InfoFormat("Road secondary transition lane replacement: parent='{0}', side='left/right', source='{1}', replacement='{2}'",
                             parent.name, child.name, replacement.name);
                     }
                 }
@@ -2167,7 +2180,7 @@ namespace AutomaticTextureReplacer
                     {
                         replacementLane = replacement;
                         changed = true;
-                        Mod.Log.InfoFormat("Road secondary transition lane replacement: parent='{0}', side='crossing', source='{1}', replacement='{2}'",
+                        if (!timing.IsRailway) Mod.Log.InfoFormat("Road secondary transition lane replacement: parent='{0}', side='crossing', source='{1}', replacement='{2}'",
                             parent.name, child.name, replacement.name);
                     }
                 }
@@ -4005,7 +4018,7 @@ namespace AutomaticTextureReplacer
                 if (copyMaskAlphaOnly)
                 {
                     CopyMaskAlphaOnly(destinationTexture, copy, isSrgb);
-                    Mod.Log.InfoFormat("Road Worldspace mask copy: composed alpha with original RGB, region='{0}', size={1}x{2}",
+                    if (region != "rail") Mod.Log.InfoFormat("Road Worldspace mask copy: composed alpha with original RGB, region='{0}', size={1}x{2}",
                         region, copy.width, copy.height);
                 }
                 string variantHash = ShortHash(cache.VariantKey);
@@ -4310,7 +4323,7 @@ namespace AutomaticTextureReplacer
             commitTimer.Stop();
             m_RoadReplacementSystem.CompleteNetworkApply();
             RoadReplacementSystem.CompleteDiagnosticReplacement();
-            Mod.Log.InfoFormat(
+            if (!trace.RailwayOnly) Mod.Log.InfoFormat(
                 "Road replacement network apply committed: temporaryEdges={0}, originalRoads={1}, revealQueueMs={2:F1}, applyNetUpdateMs={3:F1}, barrierFlushMs={4:F1}, commitMs={5:F1}",
                 temporaryEdges.Length, originalRoads.Count, revealQueueTimer.Elapsed.TotalMilliseconds,
                 applyNetTimer.Elapsed.TotalMilliseconds, barrierTimer.Elapsed.TotalMilliseconds,
