@@ -800,6 +800,7 @@ namespace AutomaticTextureReplacer
             Entity railway = Entity.Null;
             Entity pedestrianPath = Entity.Null;
             Entity pedestrianStreet = Entity.Null;
+            NetGeometryPrefab pavementPathIconPrefab = null;
             NetGeometryPrefab defaultGravelPrefab = null;
             NetGeometryPrefab defaultPedestrianStreetPrefab = null;
             TextureAsset defaultRoadAtlasTexture = null;
@@ -824,6 +825,9 @@ namespace AutomaticTextureReplacer
                         pedestrianStreet = entity;
                     if (pedestrianPath == Entity.Null && GeometryUsesPedestrianPath(prefab))
                         pedestrianPath = entity;
+                    if (pavementPathIconPrefab == null &&
+                        string.Equals(prefab.name, "Pavement Path", StringComparison.OrdinalIgnoreCase))
+                        pavementPathIconPrefab = prefab;
 
                 }
             }
@@ -875,6 +879,7 @@ namespace AutomaticTextureReplacer
                     TryFindStandaloneRoadTexture(defaultPedestrianStreetPrefab, "TiledRoadWorldspace_BaseColor_", out fallbackTiled);
                 entries.Add(BuildRoadCatalogEntry(pedestrianPathPrefab, RoadAtlasRegions.PedestrianPathCatalogId,
                     "Pedestrian Path", RoadAtlasRegions.PedestrianPathRegions,
+                    iconPrefab: pavementPathIconPrefab,
                     fallbackGravelTexture: fallbackGravel, fallbackTiledTexture: fallbackTiled,
                     fallbackGrassTexture: defaultGrassTexture,
                     fallbackRoadAtlasTexture: defaultRoadAtlasTexture));
