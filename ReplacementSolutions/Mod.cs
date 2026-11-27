@@ -68,6 +68,7 @@ namespace AutomaticTextureReplacer
             // ToolOutputSystem consumes the preview.
             updateSystem.UpdateAfter<RoadReplacementCommitSystem, GenerateEdgesSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<RoadReplacementCommitSystem, ToolOutputSystem>(SystemUpdatePhase.ToolUpdate);
+            updateSystem.UpdateBefore<RoadTransitionCompositionLaneSystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateAfter<RoadReplacementTraceSystem, BatchMeshSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementVisibilitySystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);

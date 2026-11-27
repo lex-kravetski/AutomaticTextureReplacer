@@ -804,6 +804,7 @@ namespace AutomaticTextureReplacer
             NetGeometryPrefab defaultPedestrianStreetPrefab = null;
             TextureAsset defaultRoadAtlasTexture = null;
             TextureAsset defaultTiledTexture = null;
+            TextureAsset defaultTiledTransitionAtlasTexture = null;
             TextureAsset defaultGrassTexture = null;
             using (NativeArray<Entity> entities = m_RoadPrefabQuery.ToEntityArray(Allocator.Temp))
             {
@@ -829,8 +830,12 @@ namespace AutomaticTextureReplacer
 
             if (pedestrianStreet != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(pedestrianStreet,
                 out defaultPedestrianStreetPrefab))
+            {
                 TryFindStandaloneRoadTexture(defaultPedestrianStreetPrefab, "TiledRoadWorldspace_BaseColor_",
                     out defaultTiledTexture);
+                TryFindTiledTransitionAtlasTexture(defaultPedestrianStreetPrefab,
+                    out defaultTiledTransitionAtlasTexture);
+            }
 
             var entries = new List<Dictionary<string, string>>();
             if (smallRoad != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(smallRoad, out NetGeometryPrefab smallRoadPrefab))
@@ -879,7 +884,8 @@ namespace AutomaticTextureReplacer
                     "Pedestrian Street", RoadAtlasRegions.PedestrianStreetRegions,
                     fallbackTiledTexture: defaultTiledTexture,
                     fallbackGrassTexture: defaultGrassTexture,
-                    fallbackRoadAtlasTexture: defaultRoadAtlasTexture));
+                    fallbackRoadAtlasTexture: defaultRoadAtlasTexture,
+                    fallbackTiledTransitionAtlasTexture: defaultTiledTransitionAtlasTexture));
 
             m_RoadCatalogBuildCompleted = entries.Count > 0;
             return JSON.Dump(entries);
@@ -888,7 +894,8 @@ namespace AutomaticTextureReplacer
         private Dictionary<string, string> BuildRoadCatalogEntry(NetGeometryPrefab prefab, string catalogId,
             string displayName, IEnumerable<RoadAtlasRegion> regions, NetGeometryPrefab iconPrefab = null,
             TextureAsset fallbackGravelTexture = null, TextureAsset fallbackTiledTexture = null,
-            TextureAsset fallbackGrassTexture = null, TextureAsset fallbackRoadAtlasTexture = null)
+            TextureAsset fallbackGrassTexture = null, TextureAsset fallbackRoadAtlasTexture = null,
+            TextureAsset fallbackTiledTransitionAtlasTexture = null)
         {
             NetGeometryPrefab visualPrefab = iconPrefab ?? prefab;
             string icon = ImageSystem.GetIcon(visualPrefab);
@@ -951,7 +958,7 @@ namespace AutomaticTextureReplacer
             try
             {
                 foreach (TextureAsset textureAsset in standaloneDefiningTextures.Values
-                    .Concat(new[] { atlasDefiningTexture })
+                    .Concat(new[] { atlasDefiningTexture, fallbackTiledTransitionAtlasTexture })
                     .Where(texture => texture != null)
                     .Distinct())
                 {
@@ -960,6 +967,9 @@ namespace AutomaticTextureReplacer
                 }
                 if (atlasDefiningTexture != null)
                     loadedTextures.TryGetValue(atlasDefiningTexture, out atlasTexture);
+                Texture2D tiledTransitionAtlasTexture = null;
+                if (fallbackTiledTransitionAtlasTexture != null)
+                    loadedTextures.TryGetValue(fallbackTiledTransitionAtlasTexture, out tiledTransitionAtlasTexture);
                 if (usesRoadAtlas &&
                     (m_RoadGrassDefiningTexture ?? fallbackGrassTexture) != null)
                 {
@@ -970,17 +980,21 @@ namespace AutomaticTextureReplacer
                 Texture grassPreviewSource = grassTexture ?? m_RoadGrassPreviewTexture ?? FindLoadedRoadGrassTexture();
                 foreach (RoadAtlasRegion region in regions)
                 {
+                    bool isTiledTransitionRegion = region.Id == "tiled-transition-roadway" ||
+                        region.Id == "tiled-transition-median-end";
                     Texture previewSource = region.Id == "grass" ? grassPreviewSource :
+                        isTiledTransitionRegion ? tiledTransitionAtlasTexture :
                         region.IsStandaloneMaterialRegion
                             ? (standaloneDefiningTextures.TryGetValue(region.Id, out TextureAsset standaloneAsset) &&
                                 standaloneAsset != null && loadedTextures.TryGetValue(standaloneAsset, out Texture2D standaloneTexture)
                                     ? standaloneTexture : null)
                             : atlasTexture;
-                    Texture atlasPreviewSource = region.IsStandaloneMaterialRegion ? previewSource : atlasTexture;
-                    string thumbnail = region.IsStandaloneMaterialRegion
+                    Texture atlasPreviewSource = isTiledTransitionRegion ? tiledTransitionAtlasTexture :
+                        region.IsStandaloneMaterialRegion ? previewSource : atlasTexture;
+                    string thumbnail = region.IsStandaloneMaterialRegion && !isTiledTransitionRegion
                         ? CaptureTexturePreview(previewSource, 128)
                         : atlasPreviewSource == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(atlasPreviewSource, region, 128);
-                    string tooltipThumbnail = region.IsStandaloneMaterialRegion
+                    string tooltipThumbnail = region.IsStandaloneMaterialRegion && !isTiledTransitionRegion
                         ? CaptureTexturePreview(previewSource, 384)
                         : atlasPreviewSource == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(atlasPreviewSource, region, 384, cropToMaximumSquare: true);
                     areaEntries.Add(new Dictionary<string, string>
@@ -1020,6 +1034,71 @@ namespace AutomaticTextureReplacer
                 ["roadType"] = displayName,
                 ["areasJson"] = JSON.Dump(areaEntries),
             };
+        }
+
+        private bool TryFindTiledTransitionAtlasTexture(NetGeometryPrefab geometry, out TextureAsset texture)
+        {
+            texture = null;
+            if (geometry?.m_Sections == null) return false;
+            var visitedSections = new HashSet<NetSectionPrefab>();
+            var visitedPieces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (NetSectionInfo section in geometry.m_Sections)
+                if (section?.m_Section != null && TryFindTiledTransitionAtlasTexture(
+                    section.m_Section, visitedSections, visitedPieces, ref texture))
+                    return true;
+            return texture != null;
+        }
+
+        private bool TryFindTiledTransitionAtlasTexture(NetSectionPrefab section,
+            HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces, ref TextureAsset texture)
+        {
+            if (section == null || !visitedSections.Add(section)) return false;
+            foreach (NetSubSectionInfo subsection in section.m_SubSections ?? Array.Empty<NetSubSectionInfo>())
+                if (subsection?.m_Section != null && TryFindTiledTransitionAtlasTexture(
+                    subsection.m_Section, visitedSections, visitedPieces, ref texture))
+                    return true;
+
+            foreach (NetPieceInfo pieceInfo in section.m_Pieces ?? Array.Empty<NetPieceInfo>())
+            {
+                NetPiecePrefab piece = pieceInfo?.m_Piece;
+                if (piece == null || !visitedPieces.Add(piece.GetPrefabID().ToString()) ||
+                    !piece.TryGet<NetPieceCrosswalk>(out NetPieceCrosswalk crosswalk) ||
+                    !(crosswalk.m_Lane is NetLaneGeometryPrefab lane)) continue;
+
+                foreach (NetLaneMeshInfo meshInfo in lane.m_Meshes ?? Array.Empty<NetLaneMeshInfo>())
+                {
+                    RenderPrefab mesh = meshInfo?.m_Mesh;
+                    foreach (SurfaceAsset surface in mesh?.surfaceAssets ?? Array.Empty<SurfaceAsset>())
+                    {
+                        if (surface == null) continue;
+                        bool loaded = false;
+                        try
+                        {
+                            surface.LoadProperties(useVT: false);
+                            loaded = true;
+                            if (surface.textures != null &&
+                                surface.textures.TryGetValue("_BaseColorMap", out TextureAsset color) &&
+                                color != null && color.name.StartsWith("RoadTransition_BaseColor_",
+                                    StringComparison.OrdinalIgnoreCase))
+                            {
+                                texture = color;
+                                Mod.Log.InfoFormat("Pedestrian Street transition atlas resolved: piece='{0}', lane='{1}', mesh='{2}', surface='{3}', texture='{4}'",
+                                    piece.name, lane.name, mesh?.name ?? "<null>", surface.name, color.name);
+                                return true;
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            // A missing optional preview texture should not prevent the road catalog from loading.
+                        }
+                        finally
+                        {
+                            if (loaded) surface.Unload();
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         private bool TryFindStandaloneRoadTexture(NetGeometryPrefab geometry, string colorPrefix,

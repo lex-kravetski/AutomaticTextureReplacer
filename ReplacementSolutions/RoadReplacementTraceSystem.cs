@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Colossal.IO.AssetDatabase;
 using Game;
 using Game.Common;
+using Game.Net;
 using Game.Prefabs;
 using Game.Rendering;
 using Game.Tools;
@@ -20,16 +22,24 @@ namespace AutomaticTextureReplacer
         private readonly List<Entity> m_Temporary = new List<Entity>();
         private BatchManagerSystem m_Batches;
         private BatchMeshSystem m_Meshes;
+        private PrefabSystem m_Prefabs;
+        private EntityQuery m_LiveCrosswalkLaneQuery;
         private int m_StartFrame;
         private int m_CommitFrame = -1;
         private int m_LastFrame = -1;
         private int m_Sequence;
+        private bool m_CompositionAuditLogged;
 
         protected override void OnCreate()
         {
             base.OnCreate();
             m_Batches = World.GetOrCreateSystemManaged<BatchManagerSystem>();
             m_Meshes = World.GetOrCreateSystemManaged<BatchMeshSystem>();
+            m_Prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
+            m_LiveCrosswalkLaneQuery = GetEntityQuery(
+                ComponentType.ReadOnly<PrefabRef>(),
+                ComponentType.ReadOnly<Game.Net.PedestrianLane>(),
+                ComponentType.ReadOnly<MeshBatch>());
         }
 
         internal void Track(Entity road, Entity target)
@@ -41,6 +51,7 @@ namespace AutomaticTextureReplacer
                 m_CommitFrame = -1;
                 m_StartFrame = UnityEngine.Time.frameCount;
                 m_LastFrame = -1;
+                m_CompositionAuditLogged = false;
                 m_Sequence++;
                 Mod.Log.InfoFormat("Road render trace start: id={0}, frame={1}", m_Sequence, m_StartFrame);
             }
@@ -111,6 +122,14 @@ namespace AutomaticTextureReplacer
                 if (batches.Length > 0) withBatches++;
                 foreach (MeshBatch batch in batches) groups.Add(batch.m_GroupIndex);
             }
+
+            if (!m_CompositionAuditLogged && m_CommitFrame >= 0 &&
+                UnityEngine.Time.frameCount - m_CommitFrame >= 10 && target == m_Roads.Count)
+            {
+                m_CompositionAuditLogged = true;
+                AuditTrackedRoadCompositions();
+            }
+
             foreach (Entity edge in m_Temporary)
             {
                 if (!EntityManager.Exists(edge)) continue;
@@ -155,6 +174,397 @@ namespace AutomaticTextureReplacer
                 m_Sequence, UnityEngine.Time.frameCount, stage, UnityEngine.Time.frameCount - m_StartFrame, m_CommitFrame < 0 ? -1 : UnityEngine.Time.frameCount - m_CommitFrame,
                 m_Roads.Count, exists, hidden, target, updated, withBatches, tempExists, tempHidden, validGroups, groups.Count,
                 string.Join(",", counts.OrderBy(pair => pair.Key).Select(pair => pair.Key + "=" + pair.Value)), loadedMaterial, otherMaterial, missingMesh, string.Join("; ", samples), tempWithBatches);
+        }
+
+        private void AuditTrackedRoadCompositions()
+        {
+            var auditedBuffers = new HashSet<Entity>();
+            var auditedNodes = new HashSet<Entity>();
+            foreach (KeyValuePair<Entity, Entity> trackedRoad in m_Roads)
+            {
+                Entity road = trackedRoad.Key;
+                if (!EntityManager.Exists(road) || !EntityManager.HasComponent<Composition>(road)) continue;
+
+                string prefabName = "<no prefab>";
+                if (EntityManager.HasComponent<PrefabRef>(road) &&
+                    m_Prefabs.TryGetPrefab<NetGeometryPrefab>(EntityManager.GetComponentData<PrefabRef>(road).m_Prefab,
+                        out NetGeometryPrefab prefab) && prefab != null)
+                    prefabName = prefab.name;
+                Mod.Log.InfoFormat("Road composition audit: traceId={0}, road={1}, prefab='{2}'",
+                    m_Sequence, road, prefabName);
+
+                Composition composition = EntityManager.GetComponentData<Composition>(road);
+                AuditCompositionEntity(road, "edge", composition.m_Edge, auditedBuffers);
+                AuditCompositionEntity(road, "start-node", composition.m_StartNode, auditedBuffers);
+                AuditCompositionEntity(road, "end-node", composition.m_EndNode, auditedBuffers);
+                if (EntityManager.HasComponent<Edge>(road))
+                {
+                    Edge edge = EntityManager.GetComponentData<Edge>(road);
+                    AuditConnectedNode(road, "start", edge.m_Start, auditedNodes, auditedBuffers);
+                    AuditConnectedNode(road, "end", edge.m_End, auditedNodes, auditedBuffers);
+                }
+            }
+        }
+
+        private void AuditConnectedNode(Entity road, string role, Entity node, HashSet<Entity> auditedNodes,
+            HashSet<Entity> auditedBuffers)
+        {
+            if (!EntityManager.Exists(node) || !auditedNodes.Add(node)) return;
+            Mod.Log.InfoFormat("Road node full inventory: traceId={0}, selectedRoad={1}, role={2}, node={3}",
+                m_Sequence, road, role, node);
+            AuditEntityBatches(road, "node", node);
+            AuditNodeLanes(road, role, node);
+            if (!EntityManager.HasBuffer<ConnectedEdge>(node)) return;
+            var edges = EntityManager.GetBuffer<ConnectedEdge>(node, true);
+            foreach (ConnectedEdge connected in edges)
+            {
+                Entity edgeEntity = connected.m_Edge;
+                if (!EntityManager.Exists(edgeEntity)) continue;
+                string prefabName = "<unresolved>";
+                if (EntityManager.HasComponent<PrefabRef>(edgeEntity) &&
+                    m_Prefabs.TryGetPrefab<NetGeometryPrefab>(EntityManager.GetComponentData<PrefabRef>(edgeEntity).m_Prefab,
+                        out NetGeometryPrefab prefab) && prefab != null) prefabName = prefab.name;
+                Mod.Log.InfoFormat("Road node connected edge: traceId={0}, selectedRoad={1}, node={2}, edge={3}, prefab='{4}'",
+                    m_Sequence, road, node, edgeEntity, prefabName);
+                AuditEntityBatches(road, "connected-edge", edgeEntity);
+                AuditNodeLanes(road, "connected-edge", edgeEntity);
+                if (!EntityManager.HasComponent<Composition>(edgeEntity)) continue;
+                Composition composition = EntityManager.GetComponentData<Composition>(edgeEntity);
+                AuditCompositionEntity(edgeEntity, "connected-edge", composition.m_Edge, auditedBuffers);
+                if (EntityManager.HasComponent<Edge>(edgeEntity))
+                {
+                    Edge edge = EntityManager.GetComponentData<Edge>(edgeEntity);
+                    if (edge.m_Start == node) AuditCompositionEntity(edgeEntity, "connected-start-node", composition.m_StartNode, auditedBuffers);
+                    if (edge.m_End == node) AuditCompositionEntity(edgeEntity, "connected-end-node", composition.m_EndNode, auditedBuffers);
+                }
+            }
+        }
+
+        private void AuditEntityBatches(Entity road, string role, Entity entity)
+        {
+            if (!EntityManager.Exists(entity) || !EntityManager.HasBuffer<MeshBatch>(entity)) return;
+            var groups = m_Batches.GetNativeBatchGroups(true, out var dependency);
+            dependency.Complete();
+            var managed = m_Batches.GetManagedBatches();
+            var seen = new HashSet<int>();
+            foreach (MeshBatch entry in EntityManager.GetBuffer<MeshBatch>(entity, true))
+            {
+                int group = entry.m_GroupIndex;
+                if (!seen.Add(group) || group < 0 || group >= groups.GetGroupCount() || !groups.IsValidGroup(group)) continue;
+                for (int index = 0; index < groups.GetBatchCount(group); index++)
+                {
+                    int batchIndex = groups.GetManagedBatchIndex(group, index);
+                    if (batchIndex < 0 || !(managed.GetBatch(batchIndex) is CustomBatch batch)) continue;
+                    Mod.Log.InfoFormat("Road node render batch: traceId={0}, road={1}, role={2}, entity={3}, group={4}, batch={5}, surface='{6}', material='{7}', loaded='{8}', mesh='{9}', sourceMesh={10}, maps=[{11}]",
+                        m_Sequence, road, role, entity, group, batchIndex, batch.sourceSurface?.name ?? "<null>",
+                        batch.material?.name ?? "<null>", batch.loadedMaterial?.name ?? "<null>",
+                        batch.mesh?.name ?? "<null>", batch.sourceMeshEntity,
+                        batch.sourceSurface == null ? "<none>" : DescribePieceSurface(batch.sourceSurface));
+                }
+            }
+        }
+
+        private void AuditNodeLanes(Entity road, string role, Entity node)
+        {
+            if (!EntityManager.Exists(node) || !EntityManager.HasBuffer<Game.Net.SubLane>(node)) return;
+            var lanes = EntityManager.GetBuffer<Game.Net.SubLane>(node, true);
+            for (int index = 0; index < lanes.Length; index++)
+            {
+                Entity laneEntity = lanes[index].m_SubLane;
+                if (!EntityManager.Exists(laneEntity) || !EntityManager.HasComponent<PrefabRef>(laneEntity)) continue;
+                Entity prefabEntity = EntityManager.GetComponentData<PrefabRef>(laneEntity).m_Prefab;
+                if (!m_Prefabs.TryGetPrefab<NetLaneGeometryPrefab>(prefabEntity, out NetLaneGeometryPrefab prefab) || prefab == null) continue;
+                string meshes = string.Join(";", (prefab.m_Meshes ?? Array.Empty<NetLaneMeshInfo>())
+                    .Where(info => info?.m_Mesh != null).Select(info => DescribeObjectMesh(info.m_Mesh)));
+                if (string.IsNullOrEmpty(meshes)) continue;
+                Mod.Log.InfoFormat("Road node rendered lane inventory: traceId={0}, road={1}, role={2}, node={3}, lane={4}, prefab='{5}', meshes=[{6}]",
+                    m_Sequence, road, role, node, laneEntity, prefab.name, meshes);
+                AuditEntityBatches(road, "node-lane", laneEntity);
+            }
+        }
+
+        private void AuditCompositionEntity(Entity road, string role, Entity compositionEntity,
+            HashSet<Entity> auditedBuffers)
+        {
+            if (compositionEntity == Entity.Null || !EntityManager.Exists(compositionEntity))
+            {
+                Mod.Log.InfoFormat("Road composition audit part: traceId={0}, road={1}, role={2}, entity={3}, missing=true",
+                    m_Sequence, road, role, compositionEntity);
+                return;
+            }
+
+            Mod.Log.InfoFormat("Road composition audit part: traceId={0}, road={1}, role={2}, entity={3}, hasData={4}, hasPieces={5}, hasMeshRef={6}, hasObjects={7}, hasAreas={8}, hasCrosswalks={9}",
+                m_Sequence, road, role, compositionEntity,
+                EntityManager.HasComponent<NetCompositionData>(compositionEntity),
+                EntityManager.HasBuffer<NetCompositionPiece>(compositionEntity),
+                EntityManager.HasComponent<NetCompositionMeshRef>(compositionEntity),
+                EntityManager.HasBuffer<NetCompositionObject>(compositionEntity),
+                EntityManager.HasBuffer<NetCompositionArea>(compositionEntity),
+                EntityManager.HasBuffer<NetCompositionCrosswalk>(compositionEntity));
+
+            if (EntityManager.HasBuffer<NetCompositionObject>(compositionEntity))
+                AuditCompositionObjects(road, role, compositionEntity);
+            if (EntityManager.HasBuffer<NetCompositionArea>(compositionEntity))
+                AuditCompositionAreas(road, role, compositionEntity);
+            if (EntityManager.HasBuffer<NetCompositionCrosswalk>(compositionEntity))
+                AuditCompositionCrosswalks(road, role, compositionEntity);
+            if (EntityManager.HasBuffer<NetCompositionLane>(compositionEntity))
+            {
+                foreach (NetCompositionLane lane in EntityManager.GetBuffer<NetCompositionLane>(compositionEntity, true))
+                {
+                    if (!EntityManager.Exists(lane.m_Lane) || !EntityManager.HasBuffer<AuxiliaryNetLane>(lane.m_Lane)) continue;
+                    string parent = m_Prefabs.TryGetPrefab<NetLanePrefab>(lane.m_Lane, out NetLanePrefab parentPrefab) ? parentPrefab.name : "<unknown>";
+                    foreach (AuxiliaryNetLane auxiliary in EntityManager.GetBuffer<AuxiliaryNetLane>(lane.m_Lane, true))
+                    {
+                        if (!m_Prefabs.TryGetPrefab<NetLaneGeometryPrefab>(auxiliary.m_Prefab, out NetLaneGeometryPrefab child) || child == null) continue;
+                        string meshes = string.Join(";", (child.m_Meshes ?? Array.Empty<NetLaneMeshInfo>())
+                            .Where(info => info?.m_Mesh != null).Select(info => DescribeObjectMesh(info.m_Mesh)));
+                        if (meshes.IndexOf("RoadTransition_", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            meshes.IndexOf("tiled-transition", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        Mod.Log.InfoFormat("Road composition auxiliary transition: traceId={0}, road={1}, role={2}, composition={3}, parent='{4}', parentType='{5}', parentEntity={6}, child='{7}', childEntity={8}, meshes=[{9}]",
+                            m_Sequence, road, role, compositionEntity, parent, parentPrefab?.GetType().Name ?? "<unknown>", lane.m_Lane, child.name, auxiliary.m_Prefab, meshes);
+                    }
+                }
+            }
+
+            if (EntityManager.HasBuffer<NetCompositionPiece>(compositionEntity))
+                AuditCompositionPieceBuffer(road, role + ":source", compositionEntity, auditedBuffers);
+
+            if (!EntityManager.HasComponent<NetCompositionMeshRef>(compositionEntity)) return;
+            Entity mesh = EntityManager.GetComponentData<NetCompositionMeshRef>(compositionEntity).m_Mesh;
+            Mod.Log.InfoFormat("Road composition audit mesh: traceId={0}, road={1}, role={2}, entity={3}",
+                m_Sequence, road, role, mesh);
+            if (mesh != Entity.Null && EntityManager.Exists(mesh) && EntityManager.HasBuffer<NetCompositionPiece>(mesh))
+                AuditCompositionPieceBuffer(road, role + ":mesh", mesh, auditedBuffers);
+        }
+
+        private void AuditCompositionPieceBuffer(Entity road, string role, Entity owner,
+            HashSet<Entity> auditedBuffers)
+        {
+            if (!auditedBuffers.Add(owner))
+            {
+                Mod.Log.InfoFormat("Road composition audit pieces reused: traceId={0}, road={1}, role={2}, owner={3}",
+                    m_Sequence, road, role, owner);
+                return;
+            }
+
+            DynamicBuffer<NetCompositionPiece> pieces = EntityManager.GetBuffer<NetCompositionPiece>(owner, true);
+            for (int index = 0; index < pieces.Length; index++)
+            {
+                NetCompositionPiece piece = pieces[index];
+                string name = "<unresolved piece>";
+                string surfaces = "<none>";
+                if (m_Prefabs.TryGetPrefab<NetPiecePrefab>(piece.m_Piece, out NetPiecePrefab prefab) && prefab != null)
+                {
+                    name = prefab.name;
+                    surfaces = DescribePieceSurfaces(prefab);
+                }
+                if (EntityManager.HasComponent<NetCrosswalkData>(piece.m_Piece))
+                {
+                    NetCrosswalkData crosswalkData = EntityManager.GetComponentData<NetCrosswalkData>(piece.m_Piece);
+                    string laneName = m_Prefabs.TryGetPrefab<NetLanePrefab>(crosswalkData.m_Lane,
+                        out NetLanePrefab lane) && lane != null ? lane.name : "<unresolved>";
+                    Mod.Log.InfoFormat("Road composition audit crosswalk source piece: traceId={0}, road={1}, role={2}, index={3}, piece='{4}', lane='{5}'",
+                        m_Sequence, road, role, index, name, laneName);
+                }
+                Mod.Log.InfoFormat("Road composition audit piece: traceId={0}, road={1}, role={2}, owner={3}, index={4}, piece={5}, name='{6}', section={7}, offset={8}, size={9}, sectionFlags={10}, pieceFlags={11}, surfaces=[{12}]",
+                    m_Sequence, road, role, owner, index, piece.m_Piece, name, piece.m_SectionIndex,
+                    piece.m_Offset, piece.m_Size, piece.m_SectionFlags, piece.m_PieceFlags, surfaces);
+            }
+        }
+
+        private void AuditCompositionObjects(Entity road, string role, Entity owner)
+        {
+            DynamicBuffer<NetCompositionObject> objects = EntityManager.GetBuffer<NetCompositionObject>(owner, true);
+            for (int index = 0; index < objects.Length; index++)
+            {
+                NetCompositionObject item = objects[index];
+                string prefabDescription = "<unresolved object prefab>";
+                if (m_Prefabs.TryGetPrefab<ObjectPrefab>(item.m_Prefab, out ObjectPrefab prefab) && prefab != null)
+                {
+                    prefabDescription = prefab.name;
+                    if (prefab is ObjectGeometryPrefab geometry && geometry.m_Meshes != null)
+                    {
+                        string[] meshes = geometry.m_Meshes.Where(mesh => mesh?.m_Mesh != null)
+                            .Select(mesh => DescribeObjectMesh(mesh.m_Mesh)).ToArray();
+                        prefabDescription += "{meshes=" + string.Join(";", meshes) + "}";
+                    }
+                }
+                Mod.Log.InfoFormat("Road composition audit object: traceId={0}, road={1}, role={2}, owner={3}, index={4}, prefab={5}, position={6}, offset={7}, rotation={8}, flags={9}, spacing={10}, avoidSpacing={11}, minLength={12}",
+                    m_Sequence, road, role, owner, index, prefabDescription, item.m_Position,
+                    item.m_Offset, item.m_Rotation, item.m_Flags, item.m_Spacing, item.m_AvoidSpacing,
+                    item.m_MinLength);
+            }
+        }
+
+        private void AuditCompositionAreas(Entity road, string role, Entity owner)
+        {
+            DynamicBuffer<NetCompositionArea> areas = EntityManager.GetBuffer<NetCompositionArea>(owner, true);
+            for (int index = 0; index < areas.Length; index++)
+            {
+                NetCompositionArea area = areas[index];
+                Mod.Log.InfoFormat("Road composition audit area: traceId={0}, road={1}, role={2}, owner={3}, index={4}, flags={5}, position={6}, width={7}, snapPosition={8}, snapWidth={9}",
+                    m_Sequence, road, role, owner, index, area.m_Flags, area.m_Position,
+                    area.m_Width, area.m_SnapPosition, area.m_SnapWidth);
+            }
+        }
+
+        private void AuditCompositionCrosswalks(Entity road, string role, Entity owner)
+        {
+            DynamicBuffer<NetCompositionCrosswalk> crosswalks = EntityManager.GetBuffer<NetCompositionCrosswalk>(owner, true);
+            for (int index = 0; index < crosswalks.Length; index++)
+            {
+                NetCompositionCrosswalk crosswalk = crosswalks[index];
+                string laneDescription = "<unresolved lane prefab>";
+                if (m_Prefabs.TryGetPrefab<NetLanePrefab>(crosswalk.m_Lane, out NetLanePrefab lane) && lane != null)
+                {
+                    laneDescription = lane.name;
+                    if (lane is NetLaneGeometryPrefab geometry && geometry.m_Meshes != null)
+                    {
+                        string[] meshes = geometry.m_Meshes.Where(mesh => mesh?.m_Mesh != null)
+                            .Select(mesh => DescribeObjectMesh(mesh.m_Mesh)).ToArray();
+                        laneDescription += "{meshes=" + string.Join(";", meshes) + "}";
+                    }
+                }
+                Mod.Log.InfoFormat("Road composition audit crosswalk: traceId={0}, road={1}, role={2}, owner={3}, index={4}, lane={5}, lanePrefab={6}, start={7}, end={8}, flags={9}",
+                    m_Sequence, road, role, owner, index, crosswalk.m_Lane, laneDescription,
+                    crosswalk.m_Start, crosswalk.m_End, crosswalk.m_Flags);
+                AuditGeneratedCrosswalkLane(road, role, index, crosswalk.m_Lane);
+            }
+        }
+
+        private void AuditGeneratedCrosswalkLane(Entity road, string role, int index, Entity lanePrefab)
+        {
+            using NativeArray<Entity> lanes = m_LiveCrosswalkLaneQuery.ToEntityArray(Allocator.Temp);
+            int matches = 0;
+            var groupIndexes = new HashSet<int>();
+            foreach (Entity lane in lanes)
+            {
+                PrefabRef prefabRef = EntityManager.GetComponentData<PrefabRef>(lane);
+                if (prefabRef.m_Prefab != lanePrefab || !EntityManager.HasBuffer<MeshBatch>(lane)) continue;
+                matches++;
+                DynamicBuffer<MeshBatch> batches = EntityManager.GetBuffer<MeshBatch>(lane, true);
+                for (int batchIndex = 0; batchIndex < batches.Length; batchIndex++)
+                {
+                    MeshBatch meshBatch = batches[batchIndex];
+                    groupIndexes.Add(meshBatch.m_GroupIndex);
+                }
+            }
+            var nativeGroups = m_Batches.GetNativeBatchGroups(true, out var groupsDependency);
+            var managed = m_Batches.GetManagedBatches();
+            groupsDependency.Complete();
+            foreach (int group in groupIndexes)
+            {
+                if (group < 0 || group >= nativeGroups.GetGroupCount() || !nativeGroups.IsValidGroup(group)) continue;
+                for (int batchIndex = 0; batchIndex < nativeGroups.GetBatchCount(group); batchIndex++)
+                {
+                    int managedIndex = nativeGroups.GetManagedBatchIndex(group, batchIndex);
+                    if (managedIndex < 0 || !(managed.GetBatch(managedIndex) is CustomBatch batch)) continue;
+                    string uvDescription = DescribeUv(batch.mesh);
+                    Mod.Log.InfoFormat("Road live crosswalk lane batch: traceId={0}, road={1}, role={2}, crosswalkIndex={3}, lanePrefab={4}, group={5}, batch={6}, surface={7}, material={8}, loadedMaterial={9}, mesh={10}, sourceMesh={11}, uv={12}",
+                        m_Sequence, road, role, index, lanePrefab, group, managedIndex,
+                        batch.sourceSurface?.name ?? "<null>", batch.material?.name ?? "<null>",
+                        batch.loadedMaterial?.name ?? "<null>", batch.mesh?.name ?? "<null>",
+                        batch.sourceMeshEntity, uvDescription);
+                }
+            }
+            Mod.Log.InfoFormat("Road live crosswalk lane lookup: traceId={0}, road={1}, role={2}, crosswalkIndex={3}, lanePrefab={4}, matchingRenderedLanes={5}",
+                m_Sequence, road, role, index, lanePrefab, matches);
+        }
+
+        private static string DescribeUv(Mesh mesh)
+        {
+            if (mesh == null) return "<no mesh>";
+            var uv = new List<Vector2>();
+            mesh.GetUVs(0, uv);
+            if (uv.Count == 0) return "<no UV0>";
+            float min = float.PositiveInfinity;
+            float max = float.NegativeInfinity;
+            var samples = new SortedSet<string>(StringComparer.Ordinal);
+            int medianEndVertices = 0;
+            foreach (Vector2 value in uv)
+            {
+                min = Mathf.Min(min, value.x);
+                max = Mathf.Max(max, value.x);
+                samples.Add(value.x.ToString("F5", System.Globalization.CultureInfo.InvariantCulture));
+                if (value.x >= 299f / 512f && value.x < 342f / 512f) medianEndVertices++;
+            }
+            int medianEndOverlappingTriangles = 0;
+            int medianEndContainedTriangles = 0;
+            int[] triangles = mesh.triangles;
+            for (int i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                float a = uv[triangles[i]].x;
+                float b = uv[triangles[i + 1]].x;
+                float c = uv[triangles[i + 2]].x;
+                float triangleMin = Mathf.Min(a, b, c);
+                float triangleMax = Mathf.Max(a, b, c);
+                if (triangleMax >= 299f / 512f && triangleMin < 342f / 512f)
+                    medianEndOverlappingTriangles++;
+                if (triangleMin >= 299f / 512f && triangleMax < 342f / 512f)
+                    medianEndContainedTriangles++;
+            }
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "vertices={0},u={1:F5}..{2:F5},uniqueU=[{3}],medianEndVertices={4},medianEndTriangles(overlap/inside)={5}/{6}",
+                uv.Count, min, max, string.Join(",", samples), medianEndVertices,
+                medianEndOverlappingTriangles, medianEndContainedTriangles);
+        }
+
+        private string DescribeObjectMesh(RenderPrefabBase mesh)
+        {
+            if (mesh is RenderPrefab renderPrefab)
+                return mesh.name + "[" + DescribePieceSurfaces(renderPrefab) + "]";
+            return mesh.name;
+        }
+
+        private static string DescribePieceSurfaces(RenderPrefab prefab)
+        {
+            if (prefab.surfaceAssets == null) return "<none>";
+            var descriptions = new List<string>();
+            foreach (SurfaceAsset surface in prefab.surfaceAssets)
+            {
+                if (surface == null)
+                {
+                    descriptions.Add("<null>");
+                    continue;
+                }
+
+                bool loaded = false;
+                try
+                {
+                    surface.LoadProperties(useVT: false);
+                    loaded = true;
+                    // Default TiledTransition texture export disabled; inspect
+                    // the generated replacement atlas instead.
+                    string maps = surface.textures == null
+                        ? "<no maps>"
+                        : string.Join(",", surface.textures.OrderBy(item => item.Key, StringComparer.Ordinal)
+                            .Select(item => item.Key + "=" + (item.Value == null ? "<null>" : item.Value.name)));
+                    descriptions.Add(surface.name + "{" + maps + "}");
+                }
+                catch (Exception exception)
+                {
+                    descriptions.Add(surface.name + "{error=" + exception.GetType().Name + "}");
+                }
+                finally
+                {
+                    if (loaded) surface.Unload();
+                }
+            }
+            return string.Join(";", descriptions);
+        }
+
+        private static string DescribePieceSurface(SurfaceAsset surface)
+        {
+            try
+            {
+                surface.LoadProperties(useVT: false);
+                return surface.textures == null ? "<no maps>" : string.Join(",", surface.textures
+                    .OrderBy(item => item.Key, StringComparer.Ordinal)
+                    .Select(item => item.Key + "=" + (item.Value?.name ?? "<null>")));
+            }
+            catch (Exception exception) { return "<error:" + exception.GetType().Name + ">"; }
+            finally { surface.UnloadProperties(); }
         }
     }
 

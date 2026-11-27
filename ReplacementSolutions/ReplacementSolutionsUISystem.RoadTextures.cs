@@ -289,7 +289,8 @@ namespace AutomaticTextureReplacer
                 // variants. Keep aliases for the atlas slots as well, so a
                 // Tiled Median piece is replaced regardless of which shader
                 // variant the game selected for that piece.
-                if (sourceRegionId == "tiled" || sourceRegionId == "tiled-median")
+                if (sourceRegionId == "tiled" || sourceRegionId == "tiled-median" ||
+                    sourceRegionId == "tiled-transition-roadway" || sourceRegionId == "tiled-transition-median-end")
                 {
                     CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", "_BaseColorMap");
                     CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", "_NormalMap");
@@ -372,6 +373,9 @@ namespace AutomaticTextureReplacer
             if (!TryGetRenderedAreaTexture(replacement.RenderedArea, replacement.RuntimeMaterial,
                 sourceProperty, out TextureAsset asset, out Texture materialTexture))
             {
+                if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
+                    Mod.Log.WarnFormat("Road transition replacement input missing: ruleId={0}, region='{1}', surface='{2}', sourceProperty='{3}', destination='{4}'",
+                        ruleId, region.Id, replacement.Prefab.name, sourceProperty, destinationProperty);
                 if (sourceProperty == "_NormalMap" || sourceProperty == "_MaskMap")
                     {
                         /* Mod.Log.InfoFormat("Road replacement optional map is absent: ruleId='{0}', area='{1}', surface='{2}', map='{3}'; keeping the road's original map",
@@ -390,6 +394,10 @@ namespace AutomaticTextureReplacer
                 : replacement.RuntimeMaterial;
             string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
             RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
+            if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
+                Mod.Log.InfoFormat("Road transition replacement input: ruleId={0}, region='{1}', surface='{2}', destination='{3}', asset='{4}', texture='{5}'",
+                    ruleId, region.Id, replacement.Prefab.name, destinationProperty,
+                    asset?.name ?? "<material texture>", materialTexture?.name ?? "<asset texture>");
             /* Mod.Log.InfoFormat("Road texture input captured: ruleId='{0}', area='{1}', surface='{2}', source='{3}', destination='{4}', asset='{5}', texture='{6}', keywords=[{7}]",
                 ruleId, region.Name, replacement.Prefab.name, sourceProperty, destinationProperty,
                 asset != null ? asset.name : "<material texture>",

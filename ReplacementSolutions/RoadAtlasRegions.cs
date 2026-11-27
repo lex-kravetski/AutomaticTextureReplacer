@@ -94,6 +94,7 @@ namespace AutomaticTextureReplacer
         public const int AtlasWidth = 2048;
         public const int AtlasHeight = 4096;
         public const int TiledRoadAtlasWidth = 1024;
+        public const int TiledRoadTransitionAtlasWidth = 512;
         public const string RoadEuCatalogId = "RoadAreaSet:RoadEU";
         public const string GravelRoadCatalogId = "RoadAreaSet:GravelRoad";
         public const string RailwayCatalogId = "RoadAreaSet:Railway";
@@ -151,14 +152,14 @@ namespace AutomaticTextureReplacer
         // also contain the same standalone gravel and tiled-road materials.
         public static readonly IReadOnlyList<RoadAtlasRegion> TallinnSurface = new List<RoadAtlasRegion>
         {
-            new RoadAtlasRegion("tallinn", "Tallinn Surface", 0, 0, 1, 1,
+            new RoadAtlasRegion("tallinn", "Squares", 0, 0, 1, 1,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
         };
 
         public static readonly IReadOnlyList<RoadAtlasRegion> TiledRoad = new List<RoadAtlasRegion>
         {
-            new RoadAtlasRegion("tiled", "Tiled Road", 0, 0, 1, 1,
+            new RoadAtlasRegion("tiled", "Tiled", 0, 0, 1, 1,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
         };
@@ -166,6 +167,21 @@ namespace AutomaticTextureReplacer
         public static readonly IReadOnlyList<RoadAtlasRegion> TiledMedian = new List<RoadAtlasRegion>
         {
             new RoadAtlasRegion("tiled-median", "Tiled Median", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        // RoadTransition is a 512x1024 atlas on the pedestrian crosswalk lane.
+        // These two strips are replaced while the original atlas remains the
+        // canvas, preserving its third strip and all untouched pixels.
+        public static readonly IReadOnlyList<RoadAtlasRegion> TiledTransitionAtlas = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("tiled-transition-roadway", "Transition", 40, 0, 177,
+                usesFullTextureHeight: true, scaleMode: RoadAtlasScaleMode.FitRegionWidth,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+            new RoadAtlasRegion("tiled-transition-median-end", "Median End", 299, 0, 43,
+                usesFullTextureHeight: true, scaleMode: RoadAtlasScaleMode.FitRegionWidth,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
         };
@@ -204,7 +220,7 @@ namespace AutomaticTextureReplacer
         // road. TiledRoad and TiledMedian are included as pedestrian-street
         // surfaces.
         public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianStreetRegions =
-            SelectableRoadRegions().Concat(TiledMedian).ToList();
+            SelectableRoadRegions().Concat(TiledMedian).Concat(TiledTransitionAtlas).ToList();
 
         public static IEnumerable<RoadAtlasRegion> RegionsForCatalog(string catalogId)
         {
@@ -218,7 +234,8 @@ namespace AutomaticTextureReplacer
 
         public static RoadAtlasRegion FindRegion(string id)
         {
-            return RoadEu.Concat(GravelRoad).Concat(Railway).Concat(TallinnSurface).Concat(TiledRoad).Concat(TiledMedian)
+            return RoadEu.Concat(GravelRoad).Concat(Railway).Concat(TallinnSurface).Concat(TiledRoad)
+                .Concat(TiledMedian).Concat(TiledTransitionAtlas)
                 .FirstOrDefault(region => string.Equals(region.Id, id, StringComparison.Ordinal));
         }
 
