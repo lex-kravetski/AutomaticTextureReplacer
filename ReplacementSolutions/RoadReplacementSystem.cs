@@ -211,6 +211,8 @@ namespace AutomaticTextureReplacer
         private EntityQuery m_NetCompositionPieceQuery;
         private const string ReplacementRoadNameMarker = " (replacement) ";
         private const string LegacyReplacementRoadNameMarker = " - Replacement Solutions Rule ";
+        private const string RoadBuilderNetworkBuilderPrefabInterfaceName =
+            "RoadBuilder.Domain.Prefabs.INetworkBuilderPrefab";
         private PrefabSystem m_PrefabSystem;
 
         public static void QueueReplacement(string ruleId, string rulesJson)
@@ -2468,7 +2470,8 @@ namespace AutomaticTextureReplacer
 
             try
             {
-                T clone = (T)ScriptableObject.CreateInstance(source.GetType());
+                Type runtimeReplacementType = GetRuntimeReplacementPrefabType(source);
+                T clone = (T)ScriptableObject.CreateInstance(runtimeReplacementType);
 
                 Stopwatch jsonSerializeTimer = Stopwatch.StartNew();
                 string serialized = UnityEngine.JsonUtility.ToJson(source);
@@ -2518,6 +2521,26 @@ namespace AutomaticTextureReplacer
                 if (uiIndex >= 0 && uiObject != null)
                     source.components.Insert(uiIndex, uiObject);
             }
+        }
+
+        private static Type GetRuntimeReplacementPrefabType(PrefabBase source)
+        {
+            Type prefabType = source.GetType();
+            while (HasRoadBuilderNetworkBuilderPrefabInterface(prefabType) &&
+                prefabType.BaseType != null &&
+                typeof(PrefabBase).IsAssignableFrom(prefabType.BaseType))
+            {
+                prefabType = prefabType.BaseType;
+            }
+
+            return prefabType;
+        }
+
+        private static bool HasRoadBuilderNetworkBuilderPrefabInterface(Type prefabType)
+        {
+            return prefabType.GetInterfaces().Any(interfaceType =>
+                string.Equals(interfaceType.FullName, RoadBuilderNetworkBuilderPrefabInterfaceName,
+                    StringComparison.Ordinal));
         }
 
         private static void MarkRuntimeReplacementAsDeleted(PrefabBase clone)
