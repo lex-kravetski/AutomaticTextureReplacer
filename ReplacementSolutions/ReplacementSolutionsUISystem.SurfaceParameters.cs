@@ -838,12 +838,13 @@ namespace AutomaticTextureReplacer
                         m_SurfaceEdgeNoiseBaseValues[surfaceId] = baseEdgeNoise;
                     }
 
-                    // AreaBatchSystem applies RenderedArea.m_UVScale only when the
-                    // component uses OverrideMaterial. Keep a private material copy
-                    // and copy its scalar settings into RenderedArea before enabling
-                    // that native path, so this does not mutate shared materials or
-                    // reset the source surface's appearance.
-                    if (!m_SurfaceScaleMaterialCloneIds.Contains(surfaceId) && sourceMaterial != null)
+                    // Only clone a material that is actually owned by the prefab.
+                    // A runtime AreaBatch material may not contain the prefab's
+                    // texture maps; putting such a material into OverrideMaterial
+                    // turns the surface white. If the prefab has no material, keep
+                    // using the existing batch material directly.
+                    if (!m_SurfaceScaleMaterialCloneIds.Contains(surfaceId) &&
+                        renderedArea.m_Material != null && sourceMaterial != null)
                     {
                         Material prefabMaterial = new Material(sourceMaterial)
                         {
@@ -862,12 +863,15 @@ namespace AutomaticTextureReplacer
                             renderedArea.m_Version); */
                     }
 
+                    Material materialToConfigure = renderedArea.m_Material ?? sourceMaterial;
+
                     // The editor exposes an intuitive texture-size factor. The game
                     // stores the reciprocal UV scale, so apply exactly 1 / Scale.
                     float userScale = ClampSurfaceScale(scale);
                     float scaledUv = 1f / userScale;
                     renderedArea.m_UVScale = scaledUv;
-                    renderedArea.m_Material.SetFloat(materialUvScaleProperty, scaledUv);
+                    if (materialToConfigure != null && materialToConfigure.HasProperty(materialUvScaleProperty))
+                        materialToConfigure.SetFloat(materialUvScaleProperty, scaledUv);
                     float edgeFadePercent = m_SurfaceEdgeFadeValues.TryGetValue(surfaceId, out float savedEdgeFade)
                         ? savedEdgeFade
                         : m_SurfaceEdgeFadeBaseValues[surfaceId].x;
@@ -879,9 +883,10 @@ namespace AutomaticTextureReplacer
                         edgeFadePercent,
                         edgeFadeEndPercent);
                     renderedArea.m_EdgeFadeRange = edgeFadeRange;
-                    if (s_EdgeFadeRangeProperty != 0 && renderedArea.m_Material.HasProperty(s_EdgeFadeRangeProperty))
+                    if (s_EdgeFadeRangeProperty != 0 && materialToConfigure != null &&
+                        materialToConfigure.HasProperty(s_EdgeFadeRangeProperty))
                     {
-                        renderedArea.m_Material.SetVector(
+                        materialToConfigure.SetVector(
                             s_EdgeFadeRangeProperty,
                             new Vector4(edgeFadeRange.x, edgeFadeRange.y, 0f, 0f));
                     }
@@ -910,15 +915,17 @@ namespace AutomaticTextureReplacer
                         edgeNoise.x,
                         edgeNoise.y); */
                     renderedArea.m_EdgeNoise = edgeNoise;
-                    if (s_EdgeNoiseProperty != 0 && renderedArea.m_Material.HasProperty(s_EdgeNoiseProperty))
+                    if (s_EdgeNoiseProperty != 0 && materialToConfigure != null &&
+                        materialToConfigure.HasProperty(s_EdgeNoiseProperty))
                     {
-                        renderedArea.m_Material.SetVector(s_EdgeNoiseProperty, new Vector4(edgeNoise.x, edgeNoise.y, 0f, 0f));
+                        materialToConfigure.SetVector(s_EdgeNoiseProperty, new Vector4(edgeNoise.x, edgeNoise.y, 0f, 0f));
                     }
                     Color baseColor = m_SurfaceBaseColors.TryGetValue(surfaceId, out Color savedBaseColor)
                         ? savedBaseColor
                         : (m_SurfaceBaseColorDefaults.TryGetValue(surfaceId, out Color defaultBaseColor) ? defaultBaseColor : Color.white);
                     renderedArea.m_BaseColor = baseColor;
-                    if (renderedArea.m_Material.HasProperty(s_BaseColorProperty)) renderedArea.m_Material.SetColor(s_BaseColorProperty, baseColor);
+                    if (materialToConfigure != null && materialToConfigure.HasProperty(s_BaseColorProperty))
+                        materialToConfigure.SetColor(s_BaseColorProperty, baseColor);
                     if (updatePrefab)
                     {
                         prefabSystem.UpdatePrefab(prefab);

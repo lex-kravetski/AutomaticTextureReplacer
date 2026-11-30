@@ -113,6 +113,8 @@ namespace AutomaticTextureReplacer
         private bool? m_LastShowRevertAllButton;
         private bool? m_LastShowSurfaceBaseColorSettings;
         private bool m_SurfaceCatalogBuildStarted;
+        private bool m_ModSurfaceNormalFixCompleted;
+        private int m_ModSurfaceNormalFixFramesToWait;
         private int m_LastCatalogSurfacePrefabCount = -1;
         private int m_CatalogSurfacePrefabStableFrames;
         private Entity m_TransparentSurfaceEntity;
@@ -195,6 +197,7 @@ namespace AutomaticTextureReplacer
             "m_UVScale",
             BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly int s_BaseColorProperty = Shader.PropertyToID("_BaseColor");
+        private static readonly int s_NormalMapProperty = Shader.PropertyToID("_NormalMap");
         private static readonly int s_MetallicProperty = Shader.PropertyToID("_Metallic");
         private static readonly int s_SmoothnessProperty = Shader.PropertyToID("_Smoothness");
         private static readonly int s_NormalOpacityProperty = Shader.PropertyToID("_NormalOpacity");
@@ -396,8 +399,8 @@ namespace AutomaticTextureReplacer
             base.OnGamePreload(purpose, mode);
             m_RoadCatalogBuildPending = true;
             m_DefaultRoadGrassNormalizationPending = true;
-            TryBuildRoadCatalogAtPreload();
-            TryNormalizeDefaultRoadGrassMaterials();
+            m_ModSurfaceNormalFixCompleted = false;
+            m_ModSurfaceNormalFixFramesToWait = 0;
         }
 
         protected override void OnUpdate()
@@ -416,8 +419,6 @@ namespace AutomaticTextureReplacer
                 (string.Equals(gameManager.gameMode.ToString(), "Game", StringComparison.Ordinal) ||
                  string.Equals(gameManager.gameMode.ToString(), "Editor", StringComparison.Ordinal));
             PrefabSystem prefabSystem = World.GetExistingSystemManaged<PrefabSystem>();
-            TryBuildRoadCatalogAtPreload(prefabSystem);
-            TryNormalizeDefaultRoadGrassMaterials(prefabSystem);
             bool prefabsReady = prefabSystem != null && !m_SurfaceQuery.IsEmptyIgnoreFilter;
             int catalogSurfacePrefabCount = prefabsReady ? m_SurfaceQuery.CalculateEntityCount() : 0;
             if (catalogSurfacePrefabCount != m_LastCatalogSurfacePrefabCount)
@@ -428,15 +429,6 @@ namespace AutomaticTextureReplacer
             else if (prefabsReady)
             {
                 m_CatalogSurfacePrefabStableFrames++;
-            }
-            if (prefabsReady && !m_SurfaceDefaultsCaptured)
-            {
-                CaptureSurfaceDefaults(prefabSystem);
-                m_SurfaceDefaultsCaptured = true;
-            }
-            if (mapReady && prefabsReady)
-            {
-                RestoreConfiguredSurfaceScales(prefabSystem);
             }
             if (!m_CustomTextureScanStarted)
             {
@@ -471,6 +463,31 @@ namespace AutomaticTextureReplacer
                 m_CustomTextureAssetDatabaseRegistrationTask = null;
             }
 
+            if (m_ModSurfaceNormalFixFramesToWait > 0)
+            {
+                m_ModSurfaceNormalFixFramesToWait--;
+            }
+            if (prefabsReady && (m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabaseFailed) &&
+                m_CatalogSurfacePrefabStableFrames >= 120)
+            {
+                TryFixIncorrectModSurfaceNormals(prefabSystem);
+            }
+
+            if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0)
+            {
+                TryBuildRoadCatalogAtPreload(prefabSystem);
+                TryNormalizeDefaultRoadGrassMaterials(prefabSystem);
+                if (prefabsReady && !m_SurfaceDefaultsCaptured)
+                {
+                    CaptureSurfaceDefaults(prefabSystem);
+                    m_SurfaceDefaultsCaptured = true;
+                }
+                if (mapReady && prefabsReady)
+                {
+                    RestoreConfiguredSurfaceScales(prefabSystem);
+                }
+            }
+
             if (!m_SurfaceCatalogBuildStarted && prefabsReady && m_CustomTextureFiles != null)
             {
                 if (m_CustomTextureAssetDatabaseReady)
@@ -480,14 +497,18 @@ namespace AutomaticTextureReplacer
 
                 bool gameStarted = gameManager != null && !gameManager.isGameLoading;
                 bool catalogReady = mapReady || m_CatalogSurfacePrefabStableFrames >= 120;
-                if ((m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabaseFailed) &&
+                if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0 &&
+                    (m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabaseFailed) &&
                     gameStarted && catalogReady && m_CustomTextureFileIndex >= m_CustomTextureFiles.Count)
                 {
                     StartSurfaceCatalogBuild();
                 }
             }
 
-            TryScheduleRoadTexturePreGeneration();
+            if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0)
+            {
+                TryScheduleRoadTexturePreGeneration();
+            }
 
             if (m_SurfaceCatalogBuildTask != null && m_SurfaceCatalogBuildTask.IsCompleted)
             {
@@ -1113,8 +1134,8 @@ namespace AutomaticTextureReplacer
                                     StringComparison.OrdinalIgnoreCase))
                             {
                                 texture = color;
-                                Mod.Log.InfoFormat("Pedestrian Street transition atlas resolved: piece='{0}', lane='{1}', mesh='{2}', surface='{3}', texture='{4}'",
-                                    piece.name, lane.name, mesh?.name ?? "<null>", surface.name, color.name);
+                                /* Mod.Log.InfoFormat("Pedestrian Street transition atlas resolved: piece='{0}', lane='{1}', mesh='{2}', surface='{3}', texture='{4}'",
+                                    piece.name, lane.name, mesh?.name ?? "<null>", surface.name, color.name); */
                                 return true;
                             }
                         }

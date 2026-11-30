@@ -47,6 +47,12 @@ namespace AutomaticTextureReplacer
                 }
             }
 
+            // The road query can become non-empty before its section and piece
+            // prefabs are fully available. Keep the pass pending in that case
+            // instead of permanently consuming the preload attempt.
+            if (grassMaterials.Count == 0)
+                return;
+
             int changed = 0;
             foreach (SurfaceAsset material in grassMaterials)
             {

@@ -591,6 +591,72 @@ namespace AutomaticTextureReplacer
             }
         }
 
+        private void TryFixIncorrectModSurfaceNormals(PrefabSystem prefabSystem)
+        {
+            if (m_ModSurfaceNormalFixCompleted || prefabSystem == null)
+            {
+                return;
+            }
+
+            if (m_CustomTextureAssetDatabaseFailed)
+            {
+                m_ModSurfaceNormalFixCompleted = true;
+                return;
+            }
+
+            if (!m_CustomTextureAssetDatabaseReady || m_SurfaceQuery.IsEmptyIgnoreFilter)
+            {
+                return;
+            }
+
+            Dictionary<Entity, string> surfaceMenuPaths = GetSurfaceMenuPaths(prefabSystem);
+            var fixedModSurfaceNormals = new List<string>();
+            using (NativeArray<Entity> entities = m_SurfaceQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity entity in entities)
+                {
+                    if (!prefabSystem.TryGetPrefab<SurfacePrefab>(entity, out SurfacePrefab prefab) || prefab == null ||
+                        m_CustomSurfacesById.ContainsKey(prefab.GetPrefabID().ToString()))
+                    {
+                        continue;
+                    }
+
+                    string name = prefab.name ?? prefab.GetPrefabID().ToString();
+                    if (IsExcludedSurfaceName(name))
+                    {
+                        continue;
+                    }
+
+                    string menuPath = surfaceMenuPaths.TryGetValue(entity, out string registeredMenuPath)
+                        ? registeredMenuPath
+                        : GetSurfaceMenuPath(prefab);
+                    if (string.Equals(menuPath, "In-game asset", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string group = GetSurfaceGroup(prefab, menuPath);
+                    if (!IsModSurfaceGroup(group) ||
+                        !TryFixIncorrectModSurfaceNormal(prefabSystem, prefab, out string fixedSurfaceName))
+                    {
+                        continue;
+                    }
+
+                    fixedModSurfaceNormals.Add(fixedSurfaceName);
+                }
+            }
+
+            m_ModSurfaceNormalFixCompleted = true;
+            m_ModSurfaceNormalFixFramesToWait = fixedModSurfaceNormals.Count > 0 ? 2 : 0;
+            if (fixedModSurfaceNormals.Count > 0)
+            {
+                Mod.Log.InfoFormat(
+                    "Incorrect mod surface normal maps fixed before replacement preparation: count={0}, surfaces=[{1}]",
+                    fixedModSurfaceNormals.Count,
+                    string.Join(", ", fixedModSurfaceNormals));
+            }
+        }
+
         private void StartSurfaceCatalogBuild()
         {
             PrefabSystem prefabSystem = World.GetExistingSystemManaged<PrefabSystem>();
@@ -632,6 +698,7 @@ namespace AutomaticTextureReplacer
 
                     string id = prefab.GetPrefabID().ToString();
                     bool isCustomSurface = m_CustomSurfacesById.TryGetValue(id, out CustomSurfaceInfo customSurface);
+                    bool isMod = !isCustomSurface && !prefab.isBuiltin && IsOwnedByMod(prefab);
                     string name = isCustomSurface ? customSurface.DisplayName : prefab.name ?? id;
                     bool isTransparentSurface = ReplacementRuleCatalog.IsTransparentSurface(name);
                     if (IsExcludedSurfaceName(name) && !isTransparentSurface && !isCustomSurface)
@@ -648,7 +715,6 @@ namespace AutomaticTextureReplacer
                     {
                         name = ReplacementRuleCatalog.TransparentSurfaceDisplayName;
                     }
-                    bool isMod = !isCustomSurface && !prefab.isBuiltin && IsOwnedByMod(prefab);
                     string assetIcon = isTransparentSurface || isCustomSurface ? null : GetAssetIcon(prefab);
                     string menuPath = isTransparentSurface
                         ? "In-game / Transparent Surface"
@@ -716,6 +782,7 @@ namespace AutomaticTextureReplacer
                         });
                     }
                 }
+
             }
 
             /* Mod.Log.InfoFormat(
@@ -732,6 +799,121 @@ namespace AutomaticTextureReplacer
                 .OrderBy(item => item["name"], StringComparer.CurrentCultureIgnoreCase)
                 .ToList())
                 .ContinueWith(task => JSON.Dump(task.GetAwaiter().GetResult()), TaskScheduler.Default);
+        }
+
+        private bool TryFixIncorrectModSurfaceNormal(PrefabSystem prefabSystem, SurfacePrefab prefab,
+            out string fixedSurfaceName)
+        {
+            fixedSurfaceName = null;
+            if (!m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabase == null ||
+                prefab == null || !prefab.TryGet<RenderedArea>(out RenderedArea renderedArea) || renderedArea == null)
+            {
+                return false;
+            }
+
+            TextureAsset sourceAsset = ResolveTextureAsset(renderedArea.m_NormalMap);
+            Texture sourceTexture = null;
+            Material prefabMaterial = renderedArea.m_Material;
+            bool loadedSourceAsset = false;
+            try
+            {
+                if (prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty))
+                {
+                    sourceTexture = prefabMaterial.GetTexture(s_NormalMapProperty);
+                }
+                if (sourceTexture == null && sourceAsset != null)
+                {
+                    sourceTexture = sourceAsset.Load<Texture2D>(0);
+                    loadedSourceAsset = true;
+                }
+                if (sourceTexture == null ||
+                    !SurfaceTextureGpu.HasIncorrectNormalAtCenter(sourceTexture, out _))
+                {
+                    return false;
+                }
+
+                Texture2D transformedTexture = SurfaceTextureGpu.TransformIncorrectNormal(sourceTexture);
+                if (transformedTexture == null)
+                    return false;
+
+                string prefabId = prefab.GetPrefabID().ToString();
+                /* ExportSurfaceNormalDiagnostic(sourceTexture as Texture2D, prefab.name, prefabId, "Original"); */
+                string assetName = SanitizePrefabName(prefab.name) + "_NormalFixed_" +
+                    GetStableCustomSurfaceHash(prefabId);
+                Colossal.Hash128 assetGuid = default;
+                assetGuid.Calculate("Replacement Solutions/SurfaceNormalFix/" + prefabId);
+                TextureAsset transformedAsset = m_CustomTextureAssetDatabase.AddAsset<TextureAsset, Texture>(
+                    AssetDataPath.Create("Replacement Solutions Surface Normal Fixes", assetName),
+                    transformedTexture, assetGuid);
+                if (transformedAsset == null)
+                {
+                    UnityEngine.Object.Destroy(transformedTexture);
+                    return false;
+                }
+
+                /* ExportSurfaceNormalDiagnostic(transformedTexture, prefab.name, prefabId, "Fixed"); */
+
+                // Replace the prefab reference itself. The original normal map is
+                // deliberately no longer used by any later texture preparation.
+                renderedArea.m_NormalMap = transformedAsset;
+                if (prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty))
+                {
+                    // Mutate the material owned by the mod prefab itself. Do not
+                    // clone it and do not switch the prefab to OverrideMaterial:
+                    // the original material already contains the complete set of
+                    // surface maps and shader parameters.
+                    prefabMaterial.SetTexture(s_NormalMapProperty, transformedTexture);
+                }
+
+                prefabSystem.UpdatePrefab(prefab);
+                fixedSurfaceName = prefab.name + " [" + prefabId + "]";
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (loadedSourceAsset)
+                    sourceAsset.Unload();
+            }
+        }
+
+        private static void ExportSurfaceNormalDiagnostic(Texture2D texture, string prefabName, string prefabId,
+            string kind)
+        {
+            if (texture == null)
+            {
+                return;
+            }
+
+            string safeName = SanitizePrefabName(prefabName);
+            string fileName = "SurfaceNormal" + kind + "_" + safeName + "_" +
+                GetStableCustomSurfaceHash(prefabId) + ".png";
+            string directory = Path.Combine(GetModsDataRoot(), "Replacement Solutions", "textures");
+            string path = Path.Combine(directory, fileName);
+            try
+            {
+                Directory.CreateDirectory(directory);
+                File.WriteAllBytes(path, ImageConversion.EncodeToPNG(texture));
+                Mod.Log.InfoFormat(
+                    "{0} surface normal diagnostic texture saved: surface='{1}', size={2}x{3}, path='{4}'",
+                    kind,
+                    prefabName,
+                    texture.width,
+                    texture.height,
+                    path);
+            }
+            catch (Exception exception)
+            {
+                Mod.Log.WarnFormat(
+                    "Could not save {0} surface normal diagnostic texture: surface='{1}', path='{2}', error='{3}'",
+                    kind,
+                    prefabName,
+                    path,
+                    exception.Message);
+            }
         }
 
         private void EnsureTransparentSurfacePrefab(PrefabSystem prefabSystem)
@@ -1095,6 +1277,15 @@ namespace AutomaticTextureReplacer
             }
 
             return "In-game";
+        }
+
+        private static bool IsModSurfaceGroup(string group)
+        {
+            return !string.IsNullOrWhiteSpace(group) &&
+                   !string.Equals(group, "In-game", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(group, "Area", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(group, "Areas", StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(group, "Special Industries", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsOwnedByMod(SurfacePrefab prefab)

@@ -314,10 +314,10 @@ namespace AutomaticTextureReplacer
                 ? material.GetFloat(s_SmoothnessProperty) : renderedArea.m_Smoothness;
             parameters.Floats["_NormalOpacity"] = material != null && material.HasProperty(s_NormalOpacityProperty)
                 ? material.GetFloat(s_NormalOpacityProperty) : renderedArea.m_NormalOpacity;
-            parameters.Floats["_MetallicOpacity"] = material != null && material.HasProperty(s_MetallicOpacityProperty)
-                ? material.GetFloat(s_MetallicOpacityProperty) : renderedArea.m_MetallicOpacity;
             parameters.Floats["_NormalAlphaSource"] = material != null && material.HasProperty(s_NormalAlphaSourceProperty)
                 ? material.GetFloat(s_NormalAlphaSourceProperty) : renderedArea.m_NormalAlphaSource;
+            parameters.Floats["_MetallicOpacity"] = material != null && material.HasProperty(s_MetallicOpacityProperty)
+                ? material.GetFloat(s_MetallicOpacityProperty) : renderedArea.m_MetallicOpacity;
             parameters.Floats["_MetallicAlphaSource"] = material != null && material.HasProperty(s_MetallicAlphaSourceProperty)
                 ? material.GetFloat(s_MetallicAlphaSourceProperty) : renderedArea.m_MetallicAlphaSource;
             parameters.Floats["colossal_EdgeNormal"] = material != null && material.HasProperty(s_EdgeNormalProperty)
@@ -392,12 +392,22 @@ namespace AutomaticTextureReplacer
             Material sourceMaterial = replacement.RenderedArea.m_Material != null
                 ? replacement.RenderedArea.m_Material
                 : replacement.RuntimeMaterial;
+            if (sourceProperty == "_NormalMap")
+            {
+                Mod.Log.InfoFormat(
+                    "Road replacement normal source: ruleId={0}, surface='{1}', asset='{2}', materialTexture='{3}', fixedAsset={4}",
+                    ruleId,
+                    replacement.Prefab.name,
+                    asset?.name ?? "<none>",
+                    materialTexture?.name ?? "<none>",
+                    asset != null && asset.name.IndexOf("NormalFixed", StringComparison.OrdinalIgnoreCase) >= 0);
+            }
             string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
             RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
-            if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
+            /* if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
                 Mod.Log.InfoFormat("Road transition replacement input: ruleId={0}, region='{1}', surface='{2}', destination='{3}', asset='{4}', texture='{5}'",
                     ruleId, region.Id, replacement.Prefab.name, destinationProperty,
-                    asset?.name ?? "<material texture>", materialTexture?.name ?? "<asset texture>");
+                    asset?.name ?? "<material texture>", materialTexture?.name ?? "<asset texture>"); */
             /* Mod.Log.InfoFormat("Road texture input captured: ruleId='{0}', area='{1}', surface='{2}', source='{3}', destination='{4}', asset='{5}', texture='{6}', keywords=[{7}]",
                 ruleId, region.Name, replacement.Prefab.name, sourceProperty, destinationProperty,
                 asset != null ? asset.name : "<material texture>",

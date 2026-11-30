@@ -60,7 +60,7 @@ namespace AutomaticTextureReplacer
                 m_LastFrame = -1;
                 m_CompositionAuditLogged = false;
                 m_Sequence++;
-                if (!railway) Mod.Log.InfoFormat("Road render trace start: id={0}, frame={1}", m_Sequence, m_StartFrame);
+                /* if (!railway) Mod.Log.InfoFormat("Road render trace start: id={0}, frame={1}", m_Sequence, m_StartFrame); */
             }
             m_Roads[road] = target;
             if (railway) m_RailwayRoads.Add(road); else m_RailwayRoads.Remove(road);
@@ -92,9 +92,9 @@ namespace AutomaticTextureReplacer
                     EntityManager.AddComponent<BatchesUpdated>(road);
                 revealed++;
             }
-            if (revealed > 0 && !RailwayOnly)
+            /* if (revealed > 0 && !RailwayOnly)
                 Mod.Log.InfoFormat("Road render visibility preserved: id={0}, frame={1}, originalsRevealed={2}",
-                    m_Sequence, UnityEngine.Time.frameCount, revealed);
+                    m_Sequence, UnityEngine.Time.frameCount, revealed); */
         }
 
         protected override void OnUpdate()
@@ -105,8 +105,8 @@ namespace AutomaticTextureReplacer
             if ((m_CommitFrame >= 0 && UnityEngine.Time.frameCount - m_CommitFrame >= 20) ||
                 UnityEngine.Time.frameCount - m_StartFrame >= 180)
             {
-                if (!RailwayOnly) Mod.Log.InfoFormat("Road render trace end: id={0}, frame={1}, committed={2}",
-                    m_Sequence, UnityEngine.Time.frameCount, m_CommitFrame >= 0);
+                /* if (!RailwayOnly) Mod.Log.InfoFormat("Road render trace end: id={0}, frame={1}, committed={2}",
+                    m_Sequence, UnityEngine.Time.frameCount, m_CommitFrame >= 0); */
                 m_Roads.Clear();
                 m_RailwayRoads.Clear();
                 m_Temporary.Clear();
@@ -179,10 +179,10 @@ namespace AutomaticTextureReplacer
                             batch.loadedMaterial != null ? batch.loadedMaterial.name : "null", batch.mesh != null ? batch.mesh.name : "null"));
                 }
             }
-            Mod.Log.InfoFormat("Road render trace: id={0}, frame={1}, stage={2}, sinceStart={3}, sinceCommit={4}, roads={5}, exists={6}, hidden={7}, targetPrefab={8}, batchesUpdated={9}, roadsWithMeshBatch={10}, temp={11}, tempHiddenFlag={12}, groups={13}/{14}, loading=[{15}], loadedMaterial={16}, otherMaterial={17}, missingMesh={18}, samples=[{19}], tempWithMeshBatch={20}",
+            /* Mod.Log.InfoFormat("Road render trace: id={0}, frame={1}, stage={2}, sinceStart={3}, sinceCommit={4}, roads={5}, exists={6}, hidden={7}, targetPrefab={8}, batchesUpdated={9}, roadsWithMeshBatch={10}, temp={11}, tempHiddenFlag={12}, groups={13}/{14}, loading=[{15}], loadedMaterial={16}, otherMaterial={17}, missingMesh={18}, samples=[{19}], tempWithMeshBatch={20}",
                 m_Sequence, UnityEngine.Time.frameCount, stage, UnityEngine.Time.frameCount - m_StartFrame, m_CommitFrame < 0 ? -1 : UnityEngine.Time.frameCount - m_CommitFrame,
                 m_Roads.Count, exists, hidden, target, updated, withBatches, tempExists, tempHidden, validGroups, groups.Count,
-                string.Join(",", counts.OrderBy(pair => pair.Key).Select(pair => pair.Key + "=" + pair.Value)), loadedMaterial, otherMaterial, missingMesh, string.Join("; ", samples), tempWithBatches);
+                string.Join(",", counts.OrderBy(pair => pair.Key).Select(pair => pair.Key + "=" + pair.Value)), loadedMaterial, otherMaterial, missingMesh, string.Join("; ", samples), tempWithBatches); */
         }
 
         private void AuditTrackedRoadCompositions()
@@ -200,8 +200,8 @@ namespace AutomaticTextureReplacer
                     m_Prefabs.TryGetPrefab<NetGeometryPrefab>(EntityManager.GetComponentData<PrefabRef>(road).m_Prefab,
                         out NetGeometryPrefab prefab) && prefab != null)
                     prefabName = prefab.name;
-                Mod.Log.InfoFormat("Road composition audit: traceId={0}, road={1}, prefab='{2}'",
-                    m_Sequence, road, prefabName);
+                /* Mod.Log.InfoFormat("Road composition audit: traceId={0}, road={1}, prefab='{2}'",
+                    m_Sequence, road, prefabName); */
 
                 Composition composition = EntityManager.GetComponentData<Composition>(road);
                 AuditCompositionEntity(road, "edge", composition.m_Edge, auditedBuffers);
@@ -220,8 +220,8 @@ namespace AutomaticTextureReplacer
             HashSet<Entity> auditedBuffers)
         {
             if (!EntityManager.Exists(node) || !auditedNodes.Add(node)) return;
-            Mod.Log.InfoFormat("Road node full inventory: traceId={0}, selectedRoad={1}, role={2}, node={3}",
-                m_Sequence, road, role, node);
+            /* Mod.Log.InfoFormat("Road node full inventory: traceId={0}, selectedRoad={1}, role={2}, node={3}",
+                m_Sequence, road, role, node); */
             AuditEntityBatches(road, "node", node);
             AuditNodeLanes(road, role, node);
             if (!EntityManager.HasBuffer<ConnectedEdge>(node)) return;
@@ -234,8 +234,8 @@ namespace AutomaticTextureReplacer
                 if (EntityManager.HasComponent<PrefabRef>(edgeEntity) &&
                     m_Prefabs.TryGetPrefab<NetGeometryPrefab>(EntityManager.GetComponentData<PrefabRef>(edgeEntity).m_Prefab,
                         out NetGeometryPrefab prefab) && prefab != null) prefabName = prefab.name;
-                Mod.Log.InfoFormat("Road node connected edge: traceId={0}, selectedRoad={1}, node={2}, edge={3}, prefab='{4}'",
-                    m_Sequence, road, node, edgeEntity, prefabName);
+                /* Mod.Log.InfoFormat("Road node connected edge: traceId={0}, selectedRoad={1}, node={2}, edge={3}, prefab='{4}'",
+                    m_Sequence, road, node, edgeEntity, prefabName); */
                 AuditEntityBatches(road, "connected-edge", edgeEntity);
                 AuditNodeLanes(road, "connected-edge", edgeEntity);
                 if (!EntityManager.HasComponent<Composition>(edgeEntity)) continue;
@@ -265,11 +265,11 @@ namespace AutomaticTextureReplacer
                 {
                     int batchIndex = groups.GetManagedBatchIndex(group, index);
                     if (batchIndex < 0 || !(managed.GetBatch(batchIndex) is CustomBatch batch)) continue;
-                    Mod.Log.InfoFormat("Road node render batch: traceId={0}, road={1}, role={2}, entity={3}, group={4}, batch={5}, surface='{6}', material='{7}', loaded='{8}', mesh='{9}', sourceMesh={10}, maps=[{11}]",
+                    /* Mod.Log.InfoFormat("Road node render batch: traceId={0}, road={1}, role={2}, entity={3}, group={4}, batch={5}, surface='{6}', material='{7}', loaded='{8}', mesh='{9}', sourceMesh={10}, maps=[{11}]",
                         m_Sequence, road, role, entity, group, batchIndex, batch.sourceSurface?.name ?? "<null>",
                         batch.material?.name ?? "<null>", batch.loadedMaterial?.name ?? "<null>",
                         batch.mesh?.name ?? "<null>", batch.sourceMeshEntity,
-                        batch.sourceSurface == null ? "<none>" : DescribePieceSurface(batch.sourceSurface));
+                        batch.sourceSurface == null ? "<none>" : DescribePieceSurface(batch.sourceSurface)); */
                 }
             }
         }
@@ -287,8 +287,8 @@ namespace AutomaticTextureReplacer
                 string meshes = string.Join(";", (prefab.m_Meshes ?? Array.Empty<NetLaneMeshInfo>())
                     .Where(info => info?.m_Mesh != null).Select(info => DescribeObjectMesh(info.m_Mesh)));
                 if (string.IsNullOrEmpty(meshes)) continue;
-                Mod.Log.InfoFormat("Road node rendered lane inventory: traceId={0}, road={1}, role={2}, node={3}, lane={4}, prefab='{5}', meshes=[{6}]",
-                    m_Sequence, road, role, node, laneEntity, prefab.name, meshes);
+                /* Mod.Log.InfoFormat("Road node rendered lane inventory: traceId={0}, road={1}, role={2}, node={3}, lane={4}, prefab='{5}', meshes=[{6}]",
+                    m_Sequence, road, role, node, laneEntity, prefab.name, meshes); */
                 AuditEntityBatches(road, "node-lane", laneEntity);
             }
         }
@@ -298,19 +298,19 @@ namespace AutomaticTextureReplacer
         {
             if (compositionEntity == Entity.Null || !EntityManager.Exists(compositionEntity))
             {
-                Mod.Log.InfoFormat("Road composition audit part: traceId={0}, road={1}, role={2}, entity={3}, missing=true",
-                    m_Sequence, road, role, compositionEntity);
+                /* Mod.Log.InfoFormat("Road composition audit part: traceId={0}, road={1}, role={2}, entity={3}, missing=true",
+                    m_Sequence, road, role, compositionEntity); */
                 return;
             }
 
-            Mod.Log.InfoFormat("Road composition audit part: traceId={0}, road={1}, role={2}, entity={3}, hasData={4}, hasPieces={5}, hasMeshRef={6}, hasObjects={7}, hasAreas={8}, hasCrosswalks={9}",
+            /* Mod.Log.InfoFormat("Road composition audit part: traceId={0}, road={1}, role={2}, entity={3}, hasData={4}, hasPieces={5}, hasMeshRef={6}, hasObjects={7}, hasAreas={8}, hasCrosswalks={9}",
                 m_Sequence, road, role, compositionEntity,
                 EntityManager.HasComponent<NetCompositionData>(compositionEntity),
                 EntityManager.HasBuffer<NetCompositionPiece>(compositionEntity),
                 EntityManager.HasComponent<NetCompositionMeshRef>(compositionEntity),
                 EntityManager.HasBuffer<NetCompositionObject>(compositionEntity),
                 EntityManager.HasBuffer<NetCompositionArea>(compositionEntity),
-                EntityManager.HasBuffer<NetCompositionCrosswalk>(compositionEntity));
+                EntityManager.HasBuffer<NetCompositionCrosswalk>(compositionEntity)); */
 
             if (EntityManager.HasBuffer<NetCompositionObject>(compositionEntity))
                 AuditCompositionObjects(road, role, compositionEntity);
@@ -331,8 +331,8 @@ namespace AutomaticTextureReplacer
                             .Where(info => info?.m_Mesh != null).Select(info => DescribeObjectMesh(info.m_Mesh)));
                         if (meshes.IndexOf("RoadTransition_", StringComparison.OrdinalIgnoreCase) < 0 &&
                             meshes.IndexOf("tiled-transition", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        Mod.Log.InfoFormat("Road composition auxiliary transition: traceId={0}, road={1}, role={2}, composition={3}, parent='{4}', parentType='{5}', parentEntity={6}, child='{7}', childEntity={8}, meshes=[{9}]",
-                            m_Sequence, road, role, compositionEntity, parent, parentPrefab?.GetType().Name ?? "<unknown>", lane.m_Lane, child.name, auxiliary.m_Prefab, meshes);
+                        /* Mod.Log.InfoFormat("Road composition auxiliary transition: traceId={0}, road={1}, role={2}, composition={3}, parent='{4}', parentType='{5}', parentEntity={6}, child='{7}', childEntity={8}, meshes=[{9}]",
+                            m_Sequence, road, role, compositionEntity, parent, parentPrefab?.GetType().Name ?? "<unknown>", lane.m_Lane, child.name, auxiliary.m_Prefab, meshes); */
                     }
                 }
             }
@@ -342,8 +342,8 @@ namespace AutomaticTextureReplacer
 
             if (!EntityManager.HasComponent<NetCompositionMeshRef>(compositionEntity)) return;
             Entity mesh = EntityManager.GetComponentData<NetCompositionMeshRef>(compositionEntity).m_Mesh;
-            Mod.Log.InfoFormat("Road composition audit mesh: traceId={0}, road={1}, role={2}, entity={3}",
-                m_Sequence, road, role, mesh);
+            /* Mod.Log.InfoFormat("Road composition audit mesh: traceId={0}, road={1}, role={2}, entity={3}",
+                m_Sequence, road, role, mesh); */
             if (mesh != Entity.Null && EntityManager.Exists(mesh) && EntityManager.HasBuffer<NetCompositionPiece>(mesh))
                 AuditCompositionPieceBuffer(road, role + ":mesh", mesh, auditedBuffers);
         }
@@ -353,8 +353,8 @@ namespace AutomaticTextureReplacer
         {
             if (!auditedBuffers.Add(owner))
             {
-                Mod.Log.InfoFormat("Road composition audit pieces reused: traceId={0}, road={1}, role={2}, owner={3}",
-                    m_Sequence, road, role, owner);
+                /* Mod.Log.InfoFormat("Road composition audit pieces reused: traceId={0}, road={1}, role={2}, owner={3}",
+                    m_Sequence, road, role, owner); */
                 return;
             }
 
@@ -374,12 +374,12 @@ namespace AutomaticTextureReplacer
                     NetCrosswalkData crosswalkData = EntityManager.GetComponentData<NetCrosswalkData>(piece.m_Piece);
                     string laneName = m_Prefabs.TryGetPrefab<NetLanePrefab>(crosswalkData.m_Lane,
                         out NetLanePrefab lane) && lane != null ? lane.name : "<unresolved>";
-                    Mod.Log.InfoFormat("Road composition audit crosswalk source piece: traceId={0}, road={1}, role={2}, index={3}, piece='{4}', lane='{5}'",
-                        m_Sequence, road, role, index, name, laneName);
+                    /* Mod.Log.InfoFormat("Road composition audit crosswalk source piece: traceId={0}, road={1}, role={2}, index={3}, piece='{4}', lane='{5}'",
+                        m_Sequence, road, role, index, name, laneName); */
                 }
-                Mod.Log.InfoFormat("Road composition audit piece: traceId={0}, road={1}, role={2}, owner={3}, index={4}, piece={5}, name='{6}', section={7}, offset={8}, size={9}, sectionFlags={10}, pieceFlags={11}, surfaces=[{12}]",
+                /* Mod.Log.InfoFormat("Road composition audit piece: traceId={0}, road={1}, role={2}, owner={3}, index={4}, piece={5}, name='{6}', section={7}, offset={8}, size={9}, sectionFlags={10}, pieceFlags={11}, surfaces=[{12}]",
                     m_Sequence, road, role, owner, index, piece.m_Piece, name, piece.m_SectionIndex,
-                    piece.m_Offset, piece.m_Size, piece.m_SectionFlags, piece.m_PieceFlags, surfaces);
+                    piece.m_Offset, piece.m_Size, piece.m_SectionFlags, piece.m_PieceFlags, surfaces); */
             }
         }
 
@@ -400,10 +400,10 @@ namespace AutomaticTextureReplacer
                         prefabDescription += "{meshes=" + string.Join(";", meshes) + "}";
                     }
                 }
-                Mod.Log.InfoFormat("Road composition audit object: traceId={0}, road={1}, role={2}, owner={3}, index={4}, prefab={5}, position={6}, offset={7}, rotation={8}, flags={9}, spacing={10}, avoidSpacing={11}, minLength={12}",
+                /* Mod.Log.InfoFormat("Road composition audit object: traceId={0}, road={1}, role={2}, owner={3}, index={4}, prefab={5}, position={6}, offset={7}, rotation={8}, flags={9}, spacing={10}, avoidSpacing={11}, minLength={12}",
                     m_Sequence, road, role, owner, index, prefabDescription, item.m_Position,
                     item.m_Offset, item.m_Rotation, item.m_Flags, item.m_Spacing, item.m_AvoidSpacing,
-                    item.m_MinLength);
+                    item.m_MinLength); */
             }
         }
 
@@ -413,9 +413,9 @@ namespace AutomaticTextureReplacer
             for (int index = 0; index < areas.Length; index++)
             {
                 NetCompositionArea area = areas[index];
-                Mod.Log.InfoFormat("Road composition audit area: traceId={0}, road={1}, role={2}, owner={3}, index={4}, flags={5}, position={6}, width={7}, snapPosition={8}, snapWidth={9}",
+                /* Mod.Log.InfoFormat("Road composition audit area: traceId={0}, road={1}, role={2}, owner={3}, index={4}, flags={5}, position={6}, width={7}, snapPosition={8}, snapWidth={9}",
                     m_Sequence, road, role, owner, index, area.m_Flags, area.m_Position,
-                    area.m_Width, area.m_SnapPosition, area.m_SnapWidth);
+                    area.m_Width, area.m_SnapPosition, area.m_SnapWidth); */
             }
         }
 
@@ -436,9 +436,9 @@ namespace AutomaticTextureReplacer
                         laneDescription += "{meshes=" + string.Join(";", meshes) + "}";
                     }
                 }
-                Mod.Log.InfoFormat("Road composition audit crosswalk: traceId={0}, road={1}, role={2}, owner={3}, index={4}, lane={5}, lanePrefab={6}, start={7}, end={8}, flags={9}",
+                /* Mod.Log.InfoFormat("Road composition audit crosswalk: traceId={0}, road={1}, role={2}, owner={3}, index={4}, lane={5}, lanePrefab={6}, start={7}, end={8}, flags={9}",
                     m_Sequence, road, role, owner, index, crosswalk.m_Lane, laneDescription,
-                    crosswalk.m_Start, crosswalk.m_End, crosswalk.m_Flags);
+                    crosswalk.m_Start, crosswalk.m_End, crosswalk.m_Flags); */
                 AuditGeneratedCrosswalkLane(road, role, index, crosswalk.m_Lane);
             }
         }
@@ -471,15 +471,15 @@ namespace AutomaticTextureReplacer
                     int managedIndex = nativeGroups.GetManagedBatchIndex(group, batchIndex);
                     if (managedIndex < 0 || !(managed.GetBatch(managedIndex) is CustomBatch batch)) continue;
                     string uvDescription = DescribeUv(batch.mesh);
-                    Mod.Log.InfoFormat("Road live crosswalk lane batch: traceId={0}, road={1}, role={2}, crosswalkIndex={3}, lanePrefab={4}, group={5}, batch={6}, surface={7}, material={8}, loadedMaterial={9}, mesh={10}, sourceMesh={11}, uv={12}",
+                    /* Mod.Log.InfoFormat("Road live crosswalk lane batch: traceId={0}, road={1}, role={2}, crosswalkIndex={3}, lanePrefab={4}, group={5}, batch={6}, surface={7}, material={8}, loadedMaterial={9}, mesh={10}, sourceMesh={11}, uv={12}",
                         m_Sequence, road, role, index, lanePrefab, group, managedIndex,
                         batch.sourceSurface?.name ?? "<null>", batch.material?.name ?? "<null>",
                         batch.loadedMaterial?.name ?? "<null>", batch.mesh?.name ?? "<null>",
-                        batch.sourceMeshEntity, uvDescription);
+                        batch.sourceMeshEntity, uvDescription); */
                 }
             }
-            Mod.Log.InfoFormat("Road live crosswalk lane lookup: traceId={0}, road={1}, role={2}, crosswalkIndex={3}, lanePrefab={4}, matchingRenderedLanes={5}",
-                m_Sequence, road, role, index, lanePrefab, matches);
+            /* Mod.Log.InfoFormat("Road live crosswalk lane lookup: traceId={0}, road={1}, role={2}, crosswalkIndex={3}, lanePrefab={4}, matchingRenderedLanes={5}",
+                m_Sequence, road, role, index, lanePrefab, matches); */
         }
 
         private static string DescribeUv(Mesh mesh)
