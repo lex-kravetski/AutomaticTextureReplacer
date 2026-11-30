@@ -9,7 +9,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Colossal.Json;
 using Colossal.IO.AssetDatabase;
+using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
+using Game;
 using Game.Areas;
 using Game.Common;
 using Game.Modding;
@@ -94,6 +96,8 @@ namespace AutomaticTextureReplacer
         private EntityQuery m_RoadPrefabQuery;
         private string m_LastRoadCatalog;
         private bool m_RoadCatalogBuildCompleted;
+        private bool m_RoadCatalogBuildPending;
+        private bool m_DefaultRoadGrassNormalizationPending;
         private bool m_RoadStartupTexturePreGenerationScheduled;
         private readonly Dictionary<string, TextureAsset> m_RoadDefiningTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
         private TextureAsset m_RoadGrassDefiningTexture;
@@ -387,6 +391,15 @@ namespace AutomaticTextureReplacer
             AddBinding(new TriggerBinding<string>("replacementsolutions", "saveSurfacePickerCollapsedGroups", SetSurfacePickerCollapsedGroups));
         }
 
+        protected override void OnGamePreload(Purpose purpose, GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            m_RoadCatalogBuildPending = true;
+            m_DefaultRoadGrassNormalizationPending = true;
+            TryBuildRoadCatalogAtPreload();
+            TryNormalizeDefaultRoadGrassMaterials();
+        }
+
         protected override void OnUpdate()
         {
             base.OnUpdate();
@@ -403,15 +416,8 @@ namespace AutomaticTextureReplacer
                 (string.Equals(gameManager.gameMode.ToString(), "Game", StringComparison.Ordinal) ||
                  string.Equals(gameManager.gameMode.ToString(), "Editor", StringComparison.Ordinal));
             PrefabSystem prefabSystem = World.GetExistingSystemManaged<PrefabSystem>();
-            if (!m_RoadCatalogBuildCompleted && prefabSystem != null && !m_RoadPrefabQuery.IsEmptyIgnoreFilter)
-            {
-                string roadCatalog = BuildRoadCatalog(prefabSystem);
-                if (!string.Equals(roadCatalog, m_LastRoadCatalog, StringComparison.Ordinal))
-                {
-                    m_LastRoadCatalog = roadCatalog;
-                    m_RoadCatalog.Update(roadCatalog);
-                }
-            }
+            TryBuildRoadCatalogAtPreload(prefabSystem);
+            TryNormalizeDefaultRoadGrassMaterials(prefabSystem);
             bool prefabsReady = prefabSystem != null && !m_SurfaceQuery.IsEmptyIgnoreFilter;
             int catalogSurfacePrefabCount = prefabsReady ? m_SurfaceQuery.CalculateEntityCount() : 0;
             if (catalogSurfacePrefabCount != m_LastCatalogSurfacePrefabCount)
@@ -559,6 +565,26 @@ namespace AutomaticTextureReplacer
                 m_LastShowSurfaceBaseColorSettings = showSurfaceBaseColorSettings;
                 m_ShowSurfaceBaseColorSettings.Update(showSurfaceBaseColorSettings);
             }
+        }
+
+        private void TryBuildRoadCatalogAtPreload(PrefabSystem prefabSystem = null)
+        {
+            if (!m_RoadCatalogBuildPending || m_RoadCatalogBuildCompleted)
+                return;
+
+            prefabSystem ??= World.GetExistingSystemManaged<PrefabSystem>();
+            if (prefabSystem == null || m_RoadPrefabQuery.IsEmptyIgnoreFilter)
+                return;
+
+            string roadCatalog = BuildRoadCatalog(prefabSystem);
+            if (!string.Equals(roadCatalog, m_LastRoadCatalog, StringComparison.Ordinal))
+            {
+                m_LastRoadCatalog = roadCatalog;
+                m_RoadCatalog.Update(roadCatalog);
+            }
+
+            if (m_RoadCatalogBuildCompleted)
+                m_RoadCatalogBuildPending = false;
         }
 
         private void SetDialogOpen(bool isOpen)
