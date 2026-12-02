@@ -200,6 +200,7 @@ namespace AutomaticTextureReplacer
         private static readonly int s_NormalMapProperty = Shader.PropertyToID("_NormalMap");
         private static readonly int s_MetallicProperty = Shader.PropertyToID("_Metallic");
         private static readonly int s_SmoothnessProperty = Shader.PropertyToID("_Smoothness");
+        private static readonly int s_WorldspaceUvScaleProperty = Shader.PropertyToID("_WorldspaceUVScale");
         private static readonly int s_NormalOpacityProperty = Shader.PropertyToID("_NormalOpacity");
         private static readonly int s_MetallicOpacityProperty = Shader.PropertyToID("_MetallicOpacity");
         private static readonly int s_NormalAlphaSourceProperty = Shader.PropertyToID("_NormalAlphaSource");
@@ -467,8 +468,7 @@ namespace AutomaticTextureReplacer
             {
                 m_ModSurfaceNormalFixFramesToWait--;
             }
-            if (prefabsReady && (m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabaseFailed) &&
-                m_CatalogSurfacePrefabStableFrames >= 120)
+            if (prefabsReady && m_CatalogSurfacePrefabStableFrames >= 120)
             {
                 TryFixIncorrectModSurfaceNormals(prefabSystem);
             }

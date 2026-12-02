@@ -253,7 +253,8 @@ namespace AutomaticTextureReplacer
                         if (batchIndex >= 0 && batchIndex < m_AreaBatchSystem.GetBatchCount())
                             m_AreaBatchSystem.GetAreaBatch(batchIndex, out _, out _, out _, out runtimeMaterial, out _, out _, out _);
                     }
-                    replacementSurfaces[surface.GetPrefabID().ToString()] = new RoadSurfaceInfo(surface, renderedArea, runtimeMaterial);
+                    replacementSurfaces[surface.GetPrefabID().ToString()] = new RoadSurfaceInfo(
+                        entity, surface, renderedArea, runtimeMaterial);
                 }
             }
 
@@ -281,7 +282,7 @@ namespace AutomaticTextureReplacer
                     ? replacementInfo.RenderedArea.m_Material
                     : replacementInfo.RuntimeMaterial;
                 RoadTextureSourceRegistry.RegisterMaterialParameters(rule.id, sourceRegionId,
-                    CaptureRoadSurfaceMaterialParameters(replacementInfo.RenderedArea, replacementMaterial));
+                    CaptureRoadSurfaceMaterialParameters(replacementInfo, replacementMaterial));
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", colorProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", normalProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", maskProperty);
@@ -302,9 +303,10 @@ namespace AutomaticTextureReplacer
                 rule.id, (rule.roadAreaReplacements ?? new Dictionary<string, string>()).Count) */;
         }
 
-        private static RoadSurfaceMaterialParameters CaptureRoadSurfaceMaterialParameters(RenderedArea renderedArea,
+        private RoadSurfaceMaterialParameters CaptureRoadSurfaceMaterialParameters(RoadSurfaceInfo surfaceInfo,
             Material material)
         {
+            RenderedArea renderedArea = surfaceInfo.RenderedArea;
             var parameters = new RoadSurfaceMaterialParameters();
             parameters.Colors["_BaseColor"] = material != null && material.HasProperty(s_BaseColorProperty)
                 ? material.GetColor(s_BaseColorProperty) : renderedArea.m_BaseColor;
@@ -343,11 +345,27 @@ namespace AutomaticTextureReplacer
             CaptureOptionalMaterialFloat(parameters, material, "_Specular");
             CaptureOptionalMaterialFloat(parameters, material, "_IOR");
             CaptureOptionalMaterialFloat(parameters, material, "_Reflectance");
+            CaptureOptionalMaterialTextureScale(parameters, material, "_BaseColorMap");
+            CaptureOptionalMaterialTextureScale(parameters, material, "_WorldspaceAlbedo");
             // RoadGrass uses this scalar in the same worldspace material path
             // as the roadway. Preserve it from the selected replacement so a
             // replacement does not inherit the built-in grass scale/tint
             // combination that can make the result appear nearly black.
             CaptureOptionalMaterialFloat(parameters, material, "_WorldspaceUVScale");
+            float textureUvScale = Mathf.Abs(renderedArea.m_UVScale);
+            if (TryReadSurfaceUvScale(surfaceInfo.Entity, renderedArea,
+                    out float liveUvScale, out _))
+            {
+                textureUvScale = Mathf.Abs(liveUvScale);
+            }
+            if (textureUvScale <= 0.0001f) textureUvScale = 1f;
+            string surfaceId = surfaceInfo.Prefab.GetPrefabID().ToString();
+            float defaultUvScale = m_SurfaceScaleBaseValues.TryGetValue(surfaceId, out float capturedDefaultUvScale)
+                ? Mathf.Abs(capturedDefaultUvScale)
+                : textureUvScale;
+            if (defaultUvScale <= 0.0001f) defaultUvScale = textureUvScale;
+            parameters.DefaultTextureUvScale = defaultUvScale;
+            parameters.TextureUvScale = textureUvScale > 0.0001f ? textureUvScale : 1f;
             return parameters;
         }
 
@@ -367,15 +385,43 @@ namespace AutomaticTextureReplacer
                 parameters.Floats[property] = material.GetFloat(propertyId);
         }
 
+        private static void CaptureOptionalMaterialTextureScale(RoadSurfaceMaterialParameters parameters,
+            Material material, string property)
+        {
+            int propertyId = Shader.PropertyToID(property);
+            if (material != null && material.HasProperty(propertyId))
+                parameters.TextureScales[property] = material.GetTextureScale(propertyId);
+        }
+
         private static void CaptureRoadSurfaceTexture(int ruleId, RoadAtlasRegion region, RoadSurfaceInfo replacement,
             string sourceProperty, string destinationProperty)
         {
             if (!TryGetRenderedAreaTexture(replacement.RenderedArea, replacement.RuntimeMaterial,
                 sourceProperty, out TextureAsset asset, out Texture materialTexture))
             {
+                /* if (sourceProperty == "_NormalMap")
+                {
+                    Material prefabMaterial = replacement.RenderedArea.m_Material;
+                    bool prefabHasProperty = prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty);
+                    bool runtimeHasProperty = replacement.RuntimeMaterial != null &&
+                        replacement.RuntimeMaterial.HasProperty(s_NormalMapProperty);
+                    Texture prefabTexture = prefabHasProperty
+                        ? prefabMaterial.GetTexture(s_NormalMapProperty)
+                        : null;
+                    Texture runtimeTexture = runtimeHasProperty
+                        ? replacement.RuntimeMaterial.GetTexture(s_NormalMapProperty)
+                        : null;
+                    Mod.Log.WarnFormat(
+                        "Road replacement normal source was not captured: ruleId={0}, region='{1}', surface='{2}', renderedAreaGuid='{3}', prefabMaterial='{4}', prefabHasNormalProperty={5}, prefabNormalTexture='{6}', runtimeMaterial='{7}', runtimeHasNormalProperty={8}, runtimeNormalTexture='{9}'",
+                        ruleId, region.Id, replacement.Prefab.name,
+                        replacement.RenderedArea.m_NormalMap?.guid.ToString() ?? "<none>",
+                        prefabMaterial?.name ?? "<none>", prefabHasProperty,
+                        prefabTexture?.name ?? "<none>", replacement.RuntimeMaterial?.name ?? "<none>",
+                        runtimeHasProperty, runtimeTexture?.name ?? "<none>");
+                } */
                 if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
-                    Mod.Log.WarnFormat("Road transition replacement input missing: ruleId={0}, region='{1}', surface='{2}', sourceProperty='{3}', destination='{4}'",
-                        ruleId, region.Id, replacement.Prefab.name, sourceProperty, destinationProperty);
+                    /* Mod.Log.WarnFormat("Road transition replacement input missing: ruleId={0}, region='{1}', surface='{2}', sourceProperty='{3}', destination='{4}'",
+                        ruleId, region.Id, replacement.Prefab.name, sourceProperty, destinationProperty); */
                 if (sourceProperty == "_NormalMap" || sourceProperty == "_MaskMap")
                     {
                         /* Mod.Log.InfoFormat("Road replacement optional map is absent: ruleId='{0}', area='{1}', surface='{2}', map='{3}'; keeping the road's original map",
@@ -394,13 +440,13 @@ namespace AutomaticTextureReplacer
                 : replacement.RuntimeMaterial;
             if (sourceProperty == "_NormalMap")
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Road replacement normal source: ruleId={0}, surface='{1}', asset='{2}', materialTexture='{3}', fixedAsset={4}",
                     ruleId,
                     replacement.Prefab.name,
                     asset?.name ?? "<none>",
                     materialTexture?.name ?? "<none>",
-                    asset != null && asset.name.IndexOf("NormalFixed", StringComparison.OrdinalIgnoreCase) >= 0);
+                    asset != null && asset.name.IndexOf("NormalFixed", StringComparison.OrdinalIgnoreCase) >= 0); */
             }
             string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
             RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
@@ -423,7 +469,6 @@ namespace AutomaticTextureReplacer
             else if (property == "_NormalMap") asset = ResolveTextureAsset(renderedArea.m_NormalMap);
             else if (property == "_MaskMap") asset = ResolveTextureAsset(renderedArea.m_MaskMap);
             materialTexture = null;
-            if (asset != null) return true;
 
             int propertyId = Shader.PropertyToID(property);
             Material material = renderedArea.m_Material;
@@ -431,17 +476,26 @@ namespace AutomaticTextureReplacer
                 materialTexture = material.GetTexture(propertyId);
             if (materialTexture == null && fallbackMaterial != null && fallbackMaterial.HasProperty(propertyId))
                 materialTexture = fallbackMaterial.GetTexture(propertyId);
-            return materialTexture != null;
+            // Keep both ordinary prefab representations.  In particular, a
+            // corrected normal map is assigned to the prefab material during
+            // menu loading, while RenderedArea retains the original asset
+            // reference and GUID.  If the asset happens to be temporarily
+            // unloaded when an atlas is built, the material still supplies
+            // exactly the same corrected prefab texture.
+            return asset != null || materialTexture != null;
         }
 
         private sealed class RoadSurfaceInfo
         {
+            public Entity Entity { get; }
             public SurfacePrefab Prefab { get; }
             public RenderedArea RenderedArea { get; }
             public Material RuntimeMaterial { get; }
 
-            public RoadSurfaceInfo(SurfacePrefab prefab, RenderedArea renderedArea, Material runtimeMaterial)
+            public RoadSurfaceInfo(Entity entity, SurfacePrefab prefab, RenderedArea renderedArea,
+                Material runtimeMaterial)
             {
+                Entity = entity;
                 Prefab = prefab;
                 RenderedArea = renderedArea;
                 RuntimeMaterial = runtimeMaterial;

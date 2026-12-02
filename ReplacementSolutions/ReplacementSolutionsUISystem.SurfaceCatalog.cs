@@ -598,13 +598,7 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
-            if (m_CustomTextureAssetDatabaseFailed)
-            {
-                m_ModSurfaceNormalFixCompleted = true;
-                return;
-            }
-
-            if (!m_CustomTextureAssetDatabaseReady || m_SurfaceQuery.IsEmptyIgnoreFilter)
+            if (m_SurfaceQuery.IsEmptyIgnoreFilter)
             {
                 return;
             }
@@ -650,10 +644,10 @@ namespace AutomaticTextureReplacer
             m_ModSurfaceNormalFixFramesToWait = fixedModSurfaceNormals.Count > 0 ? 2 : 0;
             if (fixedModSurfaceNormals.Count > 0)
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Incorrect mod surface normal maps fixed before replacement preparation: count={0}, surfaces=[{1}]",
                     fixedModSurfaceNormals.Count,
-                    string.Join(", ", fixedModSurfaceNormals));
+                    string.Join(", ", fixedModSurfaceNormals)); */
             }
         }
 
@@ -805,8 +799,7 @@ namespace AutomaticTextureReplacer
             out string fixedSurfaceName)
         {
             fixedSurfaceName = null;
-            if (!m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabase == null ||
-                prefab == null || !prefab.TryGet<RenderedArea>(out RenderedArea renderedArea) || renderedArea == null)
+            if (prefab == null || !prefab.TryGet<RenderedArea>(out RenderedArea renderedArea) || renderedArea == null)
             {
                 return false;
             }
@@ -815,6 +808,9 @@ namespace AutomaticTextureReplacer
             Texture sourceTexture = null;
             Material prefabMaterial = renderedArea.m_Material;
             bool loadedSourceAsset = false;
+            bool isFrenchInspired09Diagnostic = string.Equals(prefab.name, "French Inspired 09 Surface",
+                StringComparison.Ordinal);
+            string prefabId = prefab.GetPrefabID().ToString();
             try
             {
                 if (prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty))
@@ -826,8 +822,34 @@ namespace AutomaticTextureReplacer
                     sourceTexture = sourceAsset.Load<Texture2D>(0);
                     loadedSourceAsset = true;
                 }
-                if (sourceTexture == null ||
-                    !SurfaceTextureGpu.HasIncorrectNormalAtCenter(sourceTexture, out _))
+                if (sourceTexture == null)
+                {
+                    if (isFrenchInspired09Diagnostic)
+                    {
+                        Mod.Log.WarnFormat(
+                            "French Inspired 09 Surface has no original normal map: renderedAreaGuid='{0}', normalAsset='{1}', prefabMaterial='{2}', prefabHasNormalProperty={3}",
+                            renderedArea.m_NormalMap?.guid.ToString() ?? "<none>",
+                            sourceAsset?.name ?? "<none>", prefabMaterial?.name ?? "<none>",
+                            prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty));
+                    }
+                    return false;
+                }
+
+                if (isFrenchInspired09Diagnostic)
+                {
+                    if (sourceTexture is Texture2D originalTexture)
+                    {
+                        ExportSurfaceNormalDiagnostic(originalTexture, prefab.name, prefabId, "OriginalBuiltin");
+                    }
+                    else
+                    {
+                        Mod.Log.WarnFormat(
+                            "French Inspired 09 Surface original normal map cannot be exported: texture='{0}', type='{1}'",
+                            sourceTexture.name, sourceTexture.GetType().FullName);
+                    }
+                }
+
+                if (!SurfaceTextureGpu.HasIncorrectNormalAtCenter(sourceTexture, out _))
                 {
                     return false;
                 }
@@ -836,26 +858,22 @@ namespace AutomaticTextureReplacer
                 if (transformedTexture == null)
                     return false;
 
-                string prefabId = prefab.GetPrefabID().ToString();
                 /* ExportSurfaceNormalDiagnostic(sourceTexture as Texture2D, prefab.name, prefabId, "Original"); */
-                string assetName = SanitizePrefabName(prefab.name) + "_NormalFixed_" +
-                    GetStableCustomSurfaceHash(prefabId);
-                Colossal.Hash128 assetGuid = default;
-                assetGuid.Calculate("Replacement Solutions/SurfaceNormalFix/" + prefabId);
-                TextureAsset transformedAsset = m_CustomTextureAssetDatabase.AddAsset<TextureAsset, Texture>(
-                    AssetDataPath.Create("Replacement Solutions Surface Normal Fixes", assetName),
-                    transformedTexture, assetGuid);
-                if (transformedAsset == null)
+
+                // Keep the original TextureAsset and its GUID. Every prefab and
+                // material that already refers to this map must see the fixed
+                // pixels through the ordinary asset-reference path; a new asset
+                // in our transient database would not have that guarantee.
+                if (sourceAsset != null)
                 {
-                    UnityEngine.Object.Destroy(transformedTexture);
-                    return false;
+                    sourceAsset.Unload(force: true);
+                    loadedSourceAsset = false;
+                    sourceAsset.SetData(transformedTexture);
+                    renderedArea.m_NormalMap = sourceAsset;
                 }
 
                 /* ExportSurfaceNormalDiagnostic(transformedTexture, prefab.name, prefabId, "Fixed"); */
 
-                // Replace the prefab reference itself. The original normal map is
-                // deliberately no longer used by any later texture preparation.
-                renderedArea.m_NormalMap = transformedAsset;
                 if (prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty))
                 {
                     // Mutate the material owned by the mod prefab itself. Do not
@@ -869,8 +887,10 @@ namespace AutomaticTextureReplacer
                 fixedSurfaceName = prefab.name + " [" + prefabId + "]";
                 return true;
             }
-            catch
+            catch (Exception exception)
             {
+                Mod.Log.Error(exception,
+                    "Could not replace an incorrect mod surface normal map in prefab '" + prefab.name + "'");
                 return false;
             }
             finally

@@ -87,6 +87,9 @@ namespace AutomaticTextureReplacer
         public readonly Dictionary<string, float> Floats = new Dictionary<string, float>(StringComparer.Ordinal);
         public readonly Dictionary<string, Vector4> Vectors = new Dictionary<string, Vector4>(StringComparer.Ordinal);
         public readonly Dictionary<string, Color> Colors = new Dictionary<string, Color>(StringComparer.Ordinal);
+        public readonly Dictionary<string, Vector2> TextureScales = new Dictionary<string, Vector2>(StringComparer.Ordinal);
+        public float DefaultTextureUvScale = 1f;
+        public float TextureUvScale = 1f;
     }
 
     internal static class RoadAtlasRegions

@@ -220,21 +220,34 @@ namespace AutomaticTextureReplacer
             }
 
             if (string.IsNullOrWhiteSpace(surfaceId) ||
-                !TryFindSurfacePrefab(surfaceId, out _, out PrefabBase prefab, out RenderedArea renderedArea))
+                !TryFindSurfacePrefab(surfaceId, out Entity surfaceEntity, out PrefabBase prefab, out RenderedArea renderedArea))
             {
                 return;
             }
 
             m_ActiveSurfaceScaleId = surfaceId;
             m_ActiveSurfaceScaleHadSavedValue = m_SurfaceScaleValues.TryGetValue(surfaceId, out m_ActiveSurfaceScaleSavedValue);
+            bool liveUvScaleRead = TryReadSurfaceUvScale(surfaceEntity, renderedArea, out float liveUvScale, out string liveUvScaleSource);
             float defaultUvScale = m_SurfaceScaleBaseValues.TryGetValue(surfaceId, out float capturedUvScale)
                 ? capturedUvScale
-                : renderedArea.m_UVScale;
+                : liveUvScaleRead ? liveUvScale : renderedArea.m_UVScale;
             m_ActiveSurfaceScaleBefore = m_ActiveSurfaceScaleHadSavedValue
                 ? m_ActiveSurfaceScaleSavedValue
                 : ClampSurfaceScale(Mathf.Abs(defaultUvScale) > 0.0001f ? 1f / defaultUvScale : 1f);
             m_ActiveSurfaceScaleDefault = ClampSurfaceScale(Mathf.Abs(defaultUvScale) > 0.0001f ? 1f / defaultUvScale : 1f);
             m_ActiveSurfaceScaleCurrent = m_ActiveSurfaceScaleBefore;
+            Mod.Log.InfoFormat(
+                "Surface scale default read: surface='{0}', origin='{1}', capturedUvScale={2}, liveUvScale={3}, liveSource='{4}', renderedAreaUvScale={5}, selectedUvScale={6}, defaultScale={7}, currentScale={8}, saved={9}",
+                surfaceId,
+                origin,
+                m_SurfaceScaleBaseValues.TryGetValue(surfaceId, out float loggedCapturedUvScale) ? loggedCapturedUvScale : float.NaN,
+                liveUvScaleRead ? liveUvScale : float.NaN,
+                liveUvScaleSource ?? "<none>",
+                renderedArea.m_UVScale,
+                defaultUvScale,
+                m_ActiveSurfaceScaleDefault,
+                m_ActiveSurfaceScaleCurrent,
+                m_ActiveSurfaceScaleHadSavedValue);
             m_ActiveSurfaceEdgeFadeHadSavedValue = m_SurfaceEdgeFadeValues.TryGetValue(surfaceId, out m_ActiveSurfaceEdgeFadeSavedValue);
             float2 defaultEdgeFade = m_SurfaceEdgeFadeBaseValues.TryGetValue(surfaceId, out float2 capturedEdgeFade)
                 ? capturedEdgeFade
@@ -661,6 +674,66 @@ namespace AutomaticTextureReplacer
             return World.GetExistingSystemManaged<PrefabSystem>();
         }
 
+        private bool TryReadSurfaceUvScale(Entity surfaceEntity, RenderedArea renderedArea,
+            out float uvScale, out string source)
+        {
+            uvScale = 0f;
+            source = null;
+            m_AreaBatchSystem ??= World.GetOrCreateSystemManaged<AreaBatchSystem>();
+            int uvScaleProperty = s_AreaBatchUvScaleField != null && m_AreaBatchSystem != null
+                ? (int)s_AreaBatchUvScaleField.GetValue(m_AreaBatchSystem)
+                : s_WorldspaceUvScaleProperty;
+            if (uvScaleProperty == 0)
+                uvScaleProperty = s_WorldspaceUvScaleProperty;
+
+            // Existing surfaces render from their instance batch, and Apply
+            // updates that same batch below. Read it first so the dialog uses
+            // the value that controls the visible surface.
+            using (NativeArray<Entity> instances = m_SurfaceScaleInstancesQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity instance in instances)
+                {
+                    if (!EntityManager.Exists(instance) ||
+                        !EntityManager.HasComponent<PrefabRef>(instance) ||
+                        EntityManager.GetComponentData<PrefabRef>(instance).m_Prefab != surfaceEntity ||
+                        !EntityManager.HasComponent<Batch>(instance))
+                    {
+                        continue;
+                    }
+
+                    int batchIndex = EntityManager.GetComponentData<Batch>(instance).m_BatchIndex;
+                    if (m_AreaBatchSystem.GetAreaBatch(batchIndex, out _, out _, out _, out Material batchMaterial, out _, out _, out _) &&
+                        batchMaterial != null && batchMaterial.HasProperty(uvScaleProperty))
+                    {
+                        uvScale = batchMaterial.GetFloat(uvScaleProperty);
+                        source = "instance AreaBatch material";
+                        return true;
+                    }
+                }
+            }
+
+            if (EntityManager.HasComponent<RenderedAreaData>(surfaceEntity))
+            {
+                int batchIndex = EntityManager.GetComponentData<RenderedAreaData>(surfaceEntity).m_BatchIndex;
+                if (m_AreaBatchSystem.GetAreaBatch(batchIndex, out _, out _, out _, out Material batchMaterial, out _, out _, out _) &&
+                    batchMaterial != null && batchMaterial.HasProperty(uvScaleProperty))
+                {
+                    uvScale = batchMaterial.GetFloat(uvScaleProperty);
+                    source = "prefab AreaBatch material";
+                    return true;
+                }
+            }
+
+            if (renderedArea?.m_Material != null && renderedArea.m_Material.HasProperty(uvScaleProperty))
+            {
+                uvScale = renderedArea.m_Material.GetFloat(uvScaleProperty);
+                source = "RenderedArea material";
+                return true;
+            }
+
+            return false;
+        }
+
         private void RestoreConfiguredSurfaceScales(PrefabSystem prefabSystem)
         {
             m_AreaBatchSystem ??= World.GetOrCreateSystemManaged<AreaBatchSystem>();
@@ -723,7 +796,14 @@ namespace AutomaticTextureReplacer
                     }
                     if (material != null && material.HasProperty(s_BaseColorProperty)) baseColor = material.GetColor(s_BaseColorProperty);
 
-                    if (!m_SurfaceScaleBaseValues.ContainsKey(surfaceId)) m_SurfaceScaleBaseValues[surfaceId] = renderedArea.m_UVScale;
+                    if (!m_SurfaceScaleBaseValues.ContainsKey(surfaceId))
+                    {
+                        float baseUvScale = TryReadSurfaceUvScale(entity, renderedArea,
+                            out float capturedBatchUvScale, out _)
+                            ? capturedBatchUvScale
+                            : renderedArea.m_UVScale;
+                        m_SurfaceScaleBaseValues[surfaceId] = baseUvScale;
+                    }
                     if (!m_SurfaceEdgeFadeBaseValues.ContainsKey(surfaceId)) m_SurfaceEdgeFadeBaseValues[surfaceId] = edgeFade;
                     if (!m_SurfaceEdgeNoiseBaseValues.ContainsKey(surfaceId)) m_SurfaceEdgeNoiseBaseValues[surfaceId] = edgeNoise;
                     if (!m_SurfaceBaseColorDefaults.ContainsKey(surfaceId)) m_SurfaceBaseColorDefaults[surfaceId] = baseColor;
@@ -865,10 +945,10 @@ namespace AutomaticTextureReplacer
 
                     Material materialToConfigure = renderedArea.m_Material ?? sourceMaterial;
 
-                    // The editor exposes an intuitive texture-size factor. The game
-                    // stores the reciprocal UV scale, so apply exactly 1 / Scale.
+            // The editor exposes an intuitive texture-size factor. The game
+            // stores the reciprocal UV scale, so apply exactly 1 / Scale.
                     float userScale = ClampSurfaceScale(scale);
-                    float scaledUv = 1f / userScale;
+            float scaledUv = 1f / userScale;
                     renderedArea.m_UVScale = scaledUv;
                     if (materialToConfigure != null && materialToConfigure.HasProperty(materialUvScaleProperty))
                         materialToConfigure.SetFloat(materialUvScaleProperty, scaledUv);
