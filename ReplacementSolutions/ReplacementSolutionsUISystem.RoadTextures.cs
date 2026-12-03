@@ -182,7 +182,7 @@ namespace AutomaticTextureReplacer
                     catch (Exception exception)
                     {
                         state.CaptureError = exception;
-                        Mod.Log.Error(exception, "Could not prepare road replacement textures for rule " + rule.id);
+                        /* Mod.Log.Error(exception, "Could not prepare road replacement textures for rule " + rule.id); */;
                     }
                     state.CaptureFinished = true;
                     CompleteRoadTexturePreparation(state);
@@ -200,7 +200,7 @@ namespace AutomaticTextureReplacer
 
                 bool succeeded = state.Task.Status == TaskStatus.RanToCompletion;
                 if (state.Task.IsFaulted)
-                    Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key);
+                    /* Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key); */;
                 else if (succeeded)
                     {
                         /* Mod.Log.InfoFormat("Road texture source capture completed: ruleId='{0}'", entry.Key) */;
@@ -249,11 +249,11 @@ namespace AutomaticTextureReplacer
 
         private void GenerateRoadRuleTextures(RoadTextureRule rule, RoadTextureGenerationState generation)
         {
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road texture source preparation started: ruleId={0}, mappings={1}, sourceIds=[{2}]",
                 rule.id,
                 rule.roadAreaReplacements?.Count ?? 0,
-                string.Join(",", rule.sourceRoadIds ?? new List<string>()));
+                string.Join(",", rule.sourceRoadIds ?? new List<string>())); */;
             RoadTextureSourceRegistry.ClearRule(rule.id);
 
             var replacementSurfaces = new Dictionary<string, RoadSurfaceInfo>(StringComparer.Ordinal);
@@ -427,8 +427,13 @@ namespace AutomaticTextureReplacer
         private static void CaptureRoadSurfaceTexture(int ruleId, RoadAtlasRegion region, RoadSurfaceInfo replacement,
             string sourceProperty, string destinationProperty)
         {
+            string alternateMaterialProperty = destinationProperty == "_WorldspaceAlbedo" ||
+                destinationProperty == "_WorldspaceNormalMap" ||
+                destinationProperty == "_WorldspaceMaskMap"
+                ? destinationProperty
+                : null;
             if (!TryGetRenderedAreaTexture(replacement.RenderedArea, replacement.RuntimeMaterial,
-                sourceProperty, out TextureAsset asset, out Texture materialTexture))
+                sourceProperty, alternateMaterialProperty, out TextureAsset asset, out Texture materialTexture))
             {
                 /* if (sourceProperty == "_NormalMap")
                 {
@@ -502,7 +507,7 @@ namespace AutomaticTextureReplacer
         }
 
         private static bool TryGetRenderedAreaTexture(RenderedArea renderedArea, Material fallbackMaterial, string property,
-            out TextureAsset asset, out Texture materialTexture)
+            string alternateMaterialProperty, out TextureAsset asset, out Texture materialTexture)
         {
             asset = null;
             if (property == "_BaseColorMap") asset = ResolveTextureAsset(renderedArea.m_BaseColorMap);
@@ -510,12 +515,27 @@ namespace AutomaticTextureReplacer
             else if (property == "_MaskMap") asset = ResolveTextureAsset(renderedArea.m_MaskMap);
             materialTexture = null;
 
-            int propertyId = Shader.PropertyToID(property);
             Material material = renderedArea.m_Material;
-            if (material != null && material.HasProperty(propertyId))
-                materialTexture = material.GetTexture(propertyId);
-            if (materialTexture == null && fallbackMaterial != null && fallbackMaterial.HasProperty(propertyId))
-                materialTexture = fallbackMaterial.GetTexture(propertyId);
+            if (!string.IsNullOrEmpty(alternateMaterialProperty) &&
+                !string.Equals(alternateMaterialProperty, property, StringComparison.Ordinal))
+            {
+                int alternatePropertyId = Shader.PropertyToID(alternateMaterialProperty);
+                if (material != null && material.HasProperty(alternatePropertyId))
+                    materialTexture = material.GetTexture(alternatePropertyId);
+                if (materialTexture == null && fallbackMaterial != null &&
+                    fallbackMaterial.HasProperty(alternatePropertyId))
+                    materialTexture = fallbackMaterial.GetTexture(alternatePropertyId);
+                if (materialTexture != null)
+                    asset = null;
+            }
+            if (materialTexture == null)
+            {
+                int propertyId = Shader.PropertyToID(property);
+                if (material != null && material.HasProperty(propertyId))
+                    materialTexture = material.GetTexture(propertyId);
+                if (materialTexture == null && fallbackMaterial != null && fallbackMaterial.HasProperty(propertyId))
+                    materialTexture = fallbackMaterial.GetTexture(propertyId);
+            }
             // Keep both ordinary prefab representations.  In particular, a
             // corrected normal map is assigned to the prefab material during
             // menu loading, while RenderedArea retains the original asset

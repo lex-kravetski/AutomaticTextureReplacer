@@ -27,9 +27,9 @@ namespace AutomaticTextureReplacer
 
         public void OnLoad(UpdateSystem updateSystem)
         {
-            ClearDiagnosticLog();
-            Log.Info("=== Replacement Solutions session started ===");
-            Log.InfoFormat("Replacement Solutions loaded assembly: location='{0}', version='{1}'", Assembly.GetExecutingAssembly().Location, Assembly.GetExecutingAssembly().GetName().Version);
+            // ClearDiagnosticLog();
+            /* Log.Info("=== Replacement Solutions session started ==="); */
+            /* Log.InfoFormat("Replacement Solutions loaded assembly: location='{0}', version='{1}'", Assembly.GetExecutingAssembly().Location, Assembly.GetExecutingAssembly().GetName().Version); */
 
             bool migratedSettings = MigrateLegacySettingsFile();
             Settings = new ReplacementSolutionsSettings(this);
@@ -111,7 +111,7 @@ namespace AutomaticTextureReplacer
             }
             catch (Exception exception)
             {
-                Log.Warn(exception, "Could not clear the mod diagnostic log at startup");
+                /* Log.Warn(exception, "Could not clear the mod diagnostic log at startup"); */
             }
         }
 
@@ -134,17 +134,17 @@ namespace AutomaticTextureReplacer
                 if (headerEnd < 0 ||
                     !string.Equals(contents.Substring(0, headerEnd), "AutomaticTextureReplacer", StringComparison.Ordinal))
                 {
-                    Log.Warn("Legacy settings file has an unexpected header; migration skipped");
+                    /* Log.Warn("Legacy settings file has an unexpected header; migration skipped"); */
                     return false;
                 }
 
                 File.WriteAllText(newPath, "ReplacementSolutions" + contents.Substring(headerEnd));
-                Log.Info("Legacy settings copied to ReplacementSolutions.coc");
+                /* Log.Info("Legacy settings copied to ReplacementSolutions.coc"); */
                 return true;
             }
             catch (Exception exception)
             {
-                Log.Warn(exception, "Could not migrate legacy mod settings");
+                /* Log.Warn(exception, "Could not migrate legacy mod settings"); */
                 return false;
             }
         }

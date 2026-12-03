@@ -195,6 +195,7 @@ namespace AutomaticTextureReplacer
             RoadEuSidewalkWorldspace,
             GravelWorldspace,
             RailroadWorldspace,
+            PedestrianPathWorldspace,
             PedestrianTiledWorldspace,
             TiledMedian,
             PedestrianSidewalk,
@@ -206,7 +207,11 @@ namespace AutomaticTextureReplacer
         private const float RoadTextureCalibrationUvScale = 0.5f;
         private const float RoadWorldspaceScaleAdjustment = 4f / 5f;
         private const float RoadAtlasScaleAdjustment = 5f / 4f;
-        private const int RoadTextureBakeVersion = 7;
+        private const float PedestrianStreetScaleAdjustment = 4f / 5f;
+        private const float RailroadScaleAdjustment = 1f / 2f;
+        private const float PedestrianPathScaleAdjustment = 1f / 2f;
+        private const float GravelScaleAdjustment = 1f / 2f;
+        private const int RoadTextureBakeVersion = 10;
 
         private sealed class DiagnosticBuildState
         {
@@ -697,7 +702,7 @@ namespace AutomaticTextureReplacer
                 }
                 catch (Exception exception)
                 {
-                    Mod.Log.Warn(exception, "Road Builder component warmup failed");
+                    /* Mod.Log.Warn(exception, "Road Builder component warmup failed"); */;
                 }
             }
         }
@@ -922,7 +927,8 @@ namespace AutomaticTextureReplacer
             string name = geometry?.name ?? string.Empty;
             bool isDefaultGravelRoad = name.IndexOf("Gravel Road", StringComparison.OrdinalIgnoreCase) >= 0;
             return !RoadPrefabPurpose.IsPathway(geometry) && (RoadPrefabPurpose.IsGravel(geometry) || isDefaultGravelRoad) &&
-                GeometryUsesStandaloneRoadType(geometry, "GravelWorldspace_BaseColor_", "Gravel_BaseColor_");
+                (GeometryUsesStandaloneRoadType(geometry, "GravelWorldspace_BaseColor_", "Gravel_BaseColor_") ||
+                 GeometryUsesStandaloneRoadType(geometry, "GravelRoad_WorldspaceBaseColor_", "GravelRoad_BaseColor_"));
         }
 
         private bool GeometryUsesRailway(NetGeometryPrefab geometry)
@@ -934,7 +940,8 @@ namespace AutomaticTextureReplacer
         private bool GeometryUsesPedestrianPath(NetGeometryPrefab geometry)
         {
             return RoadPrefabPurpose.IsPathway(geometry) ||
-                (GeometryUsesStandaloneRoadType(geometry, "PathwayPavementWorldspace_BaseColor_", "PathwayPavement3_BaseColor_") &&
+                ( (GeometryUsesStandaloneRoadType(geometry, "PathwayPavementWorldspace_BaseColor_", "PathwayPavement3_BaseColor_") ||
+                   GeometryUsesStandaloneRoadType(geometry, "PathwayTilesWorldspace_BaseColor_", "PathwayTilesWorldspace_BaseColor_")) &&
                     !GeometryUsesRoadEu(geometry));
         }
 
@@ -1127,10 +1134,10 @@ namespace AutomaticTextureReplacer
             HashSet<Entity> sourceRoads = ResolveSourceRoadPrefabs(rule);
             sourcePrefabResolveTimer.Stop();
             timing.SourcePrefabResolveMilliseconds += sourcePrefabResolveTimer.Elapsed.TotalMilliseconds;
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road replacement source resolution: ruleId={0}, origin='{1}', sourceIds=[{2}], resolvedSourcePrefabs={3}, prefabCandidates={4}",
                 rule.id, timing.Origin, string.Join(",", rule.sourceRoadIds ?? new List<string>()),
-                sourceRoads.Count, m_RoadPrefabQuery.CalculateEntityCount());
+                sourceRoads.Count, m_RoadPrefabQuery.CalculateEntityCount()); */;
             if (sourceRoads.Count == 0)
             {
                 /* Mod.Log.WarnFormat("Road rule has no resolved source prefab: ruleId='{0}', sourceIds=[{1}], geometryPrefabEntities={2}; no road prefab clones or instance changes were made",
@@ -1202,10 +1209,10 @@ namespace AutomaticTextureReplacer
                 sourceRoadByCurrentPrefab[currentRoadPrefab] = sourceRoadPrefab;
                 sourceRoadsInUse.Add(sourceRoadPrefab);
             }
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road replacement road scan: ruleId={0}, roadsScanned={1}, sourceRoadTypesInUse={2}, currentPrefabsMatched={3}, directCategoryMatches={4}, unmatchedCurrentPrefabs={5}",
                 rule.id, roadsToScan.Count, sourceRoadsInUse.Count, sourceRoadByCurrentPrefab.Count,
-                directCategoryMatches.Count, unmatchedCurrentPrefabs.Count);
+                directCategoryMatches.Count, unmatchedCurrentPrefabs.Count); */;
             if (sourceRoadsInUse.Count == 0)
             {
                 if (unmatchedCurrentPrefabs.Count > 0)
@@ -1216,8 +1223,8 @@ namespace AutomaticTextureReplacer
                             ? geometry.name + " [" + geometry.GetPrefabID() + "]"
                             : entity.ToString();
                     }));
-                    Mod.Log.InfoFormat("Road replacement unmatched current prefabs: ruleId={0}, prefabs=[{1}]",
-                        rule.id, unmatched);
+                    /* Mod.Log.InfoFormat("Road replacement unmatched current prefabs: ruleId={0}, prefabs=[{1}]",
+                        rule.id, unmatched); */;
                 }
                 roadDiscoveryTimer.Stop();
                 timing.RoadDiscoveryMilliseconds += roadDiscoveryTimer.Elapsed.TotalMilliseconds;
@@ -1263,8 +1270,8 @@ namespace AutomaticTextureReplacer
             if (PrepareRulePrefabs(rule, sourceRoadsInUse, cache, timing,
                     out Dictionary<Entity, Entity> preparedReplacementRoads))
             {
-                Mod.Log.InfoFormat("Road replacement prepared prefabs: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
-                    rule.id, sourceRoadsInUse.Count, preparedReplacementRoads.Count);
+                /* Mod.Log.InfoFormat("Road replacement prepared prefabs: ruleId={0}, sourceRoadTypes={1}, replacementRoadPrefabs={2}",
+                    rule.id, sourceRoadsInUse.Count, preparedReplacementRoads.Count); */;
                 ApplyReplacement(rule, onlyRoads, sourceRoadByCurrentPrefab, preparedReplacementRoads, timing);
             }
         }
@@ -1284,8 +1291,8 @@ namespace AutomaticTextureReplacer
             Dictionary<Entity, Entity> replacementPieces = BuildReplacementPieces(rule, sourceRoadsInUse, cache, timing);
             piecePrefabCreationTimer.Stop();
             timing.PiecePrefabCreationMilliseconds += piecePrefabCreationTimer.Elapsed.TotalMilliseconds;
-            Mod.Log.InfoFormat("Road replacement piece preparation: ruleId={0}, sourceRoadTypes={1}, replacementPieces={2}",
-                rule.id, sourceRoadsInUse.Count, replacementPieces.Count);
+            /* Mod.Log.InfoFormat("Road replacement piece preparation: ruleId={0}, sourceRoadTypes={1}, replacementPieces={2}",
+                rule.id, sourceRoadsInUse.Count, replacementPieces.Count); */;
             if (replacementPieces.Count == 0)
             {
                 prefabCreationTimer.Stop();
@@ -1308,8 +1315,8 @@ namespace AutomaticTextureReplacer
             prefabCreationTimer.Stop();
             timing.PrefabCreationMilliseconds += prefabCreationTimer.Elapsed.TotalMilliseconds;
             timing.PrefabsCreated += cache.RegisteredPrefabs.Count - registeredPrefabsBefore;
-            Mod.Log.InfoFormat("Road replacement road prefab preparation: ruleId={0}, replacementRoadPrefabs={1}, registeredPrefabs={2}",
-                rule.id, replacementRoads.Count, cache.RegisteredPrefabs.Count - registeredPrefabsBefore);
+            /* Mod.Log.InfoFormat("Road replacement road prefab preparation: ruleId={0}, replacementRoadPrefabs={1}, registeredPrefabs={2}",
+                rule.id, replacementRoads.Count, cache.RegisteredPrefabs.Count - registeredPrefabsBefore); */;
             cache.PrefabsBuilt = true;
             if (m_RuntimePrefabsPendingUpdate)
             {
@@ -1438,8 +1445,8 @@ namespace AutomaticTextureReplacer
             roadPrefabReplacementTimer.Stop();
             timing.RoadPrefabReplacementMilliseconds += roadPrefabReplacementTimer.Elapsed.TotalMilliseconds;
 
-            Mod.Log.InfoFormat("Road replacement apply result: ruleId={0}, replacementRoadPrefabs={1}, currentPrefabsMatched={2}, roadsChanged={3}, definitions={4}",
-                rule.id, replacementRoads.Count, replacementRoadsByCurrentPrefab.Count, roadsChanged, roadsToUpdate.Count);
+            /* Mod.Log.InfoFormat("Road replacement apply result: ruleId={0}, replacementRoadPrefabs={1}, currentPrefabsMatched={2}, roadsChanged={3}, definitions={4}",
+                rule.id, replacementRoads.Count, replacementRoadsByCurrentPrefab.Count, roadsChanged, roadsToUpdate.Count); */;
 
             /* if (!timing.IsRailway)
                 Mod.Log.InfoFormat("Road replacement definitions queued: roadsChanged={0}, definitions={1}, compositionCachesCleared={2}",
@@ -1457,11 +1464,11 @@ namespace AutomaticTextureReplacer
                 timing.PrefabValidationMilliseconds + timing.RoadPrefabReplacementMilliseconds +
                 timing.PrefabCloneMilliseconds + timing.PrefabRegistrationMilliseconds;
             double otherMilliseconds = Math.Max(0d, totalMilliseconds - measuredMilliseconds);
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road replacement timing summary: ruleId={0}, origin='{1}', roadsChanged={2}, roadsScanned={3}, sourceRoadTypes={4}, prefabsCreated={5}, piecesCreated={6}, roadPrefabsCreated={7}, totalMs={8:F1}, deferredPasses={9}",
                 ruleId, timing.Origin, roadsChanged, timing.RoadInstancesScanned, timing.SourceRoadTypes,
                 timing.PrefabsCreated, timing.PiecePrefabsCreated, timing.RoadPrefabsCreated,
-                totalMilliseconds, timing.DeferredPasses);
+                totalMilliseconds, timing.DeferredPasses); */;
             /* Mod.Log.InfoFormat(
                 "Road replacement timing: ruleId={0}, origin='{1}', roadsChanged={2}, roadInstancesScanned={3}, sourceRoadTypes={4}, prefabsCreated={5}, piecePrefabs={6}, lodPrefabs={7}, sectionPrefabs={8}, roadPrefabs={9}, prefabCloneMs={10:F1}, prefabAddMs={11:F1}, queueWaitMs={12:F1}, prefabUpdateWaitMs={13:F1}, assetDatabaseWaitMs={14:F1}, ruleParseMs={15:F1}, sourcePrefabResolveMs={16:F1}, roadDiscoveryMs={17:F1}, prefabCreationMs={18:F1}, piecePrefabCreationMs={19:F1}, roadPrefabCreationMs={20:F1}, prefabValidationMs={21:F1}, roadPrefabReplacementMs={22:F1}, otherMs={23:F1}, totalElapsedMs={24:F1}, deferredPasses={25}",
                 ruleId, timing.Origin, roadsChanged, timing.RoadInstancesScanned, timing.SourceRoadTypes,
@@ -3126,7 +3133,10 @@ namespace AutomaticTextureReplacer
         private static bool IsRoadGravelMaterial(Material material, SurfaceAsset surface)
         {
             return IsStandaloneRoadMaterial(material, surface, "Gravel_",
-                "GravelWorldspace_BaseColor_", "GravelWorldspace_Normal_", "Gravel_BaseColor_");
+                    "GravelWorldspace_BaseColor_", "GravelWorldspace_Normal_", "Gravel_BaseColor_") ||
+                IsStandaloneRoadMaterial(material, surface, "GravelRoad",
+                    "GravelRoad_WorldspaceBaseColor_", "GravelRoad_WorldspaceNormal_",
+                    "GravelRoad_BaseColor_");
         }
 
         private static bool IsRailwayMaterial(Material material, SurfaceAsset surface)
@@ -3140,7 +3150,10 @@ namespace AutomaticTextureReplacer
         private static bool IsTallinnSurfaceMaterial(Material material, SurfaceAsset surface)
         {
             return IsStandaloneRoadMaterial(material, surface, "PathwayPavement",
-                "PathwayPavementWorldspace_BaseColor_", "PathwayPavementWorldspace_Normal_", "PathwayPavement3_BaseColor_");
+                    "PathwayPavementWorldspace_BaseColor_", "PathwayPavementWorldspace_Normal_", "PathwayPavement3_BaseColor_") ||
+                IsStandaloneRoadMaterial(material, surface, "PathwayTiles",
+                    "PathwayTilesWorldspace_BaseColor_", "PathwayTilesWorldspace_Normal_",
+                    "PathwayTilesWorldspace_BaseColor_");
         }
 
         private static bool IsTiledRoadMaterial(Material material, SurfaceAsset surface)
@@ -3182,13 +3195,13 @@ namespace AutomaticTextureReplacer
             {
                 Directory.CreateDirectory(directory);
                 File.WriteAllBytes(file, ImageConversion.EncodeToPNG(texture));
-                Mod.Log.InfoFormat("Composed {0} MaskMap diagnostic texture saved: size={1}x{2}, path='{3}'",
-                    atlasLabel, texture.width, texture.height, file);
+                /* Mod.Log.InfoFormat("Composed {0} MaskMap diagnostic texture saved: size={1}x{2}, path='{3}'",
+                    atlasLabel, texture.width, texture.height, file); */;
             }
             catch (Exception exception)
             {
-                Mod.Log.WarnFormat("Could not save composed {0} MaskMap diagnostic texture: path='{1}', error='{2}'",
-                    atlasLabel, file, exception.Message);
+                /* Mod.Log.WarnFormat("Could not save composed {0} MaskMap diagnostic texture: path='{1}', error='{2}'",
+                    atlasLabel, file, exception.Message); */;
             }
         }
 
@@ -3205,17 +3218,17 @@ namespace AutomaticTextureReplacer
             {
                 Directory.CreateDirectory(directory);
                 File.WriteAllBytes(file, ImageConversion.EncodeToPNG(texture));
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Composed {0} NormalMap diagnostic texture saved: size={1}x{2}, path='{3}'",
                     atlasLabel,
                     texture.width,
                     texture.height,
-                    file);
+                    file); */;
             }
             catch (Exception exception)
             {
-                Mod.Log.WarnFormat("Could not save composed {0} NormalMap diagnostic texture: path='{1}', error='{2}'",
-                    atlasLabel, file, exception.Message);
+                /* Mod.Log.WarnFormat("Could not save composed {0} NormalMap diagnostic texture: path='{1}', error='{2}'",
+                    atlasLabel, file, exception.Message); */;
             }
         }
 
@@ -3236,8 +3249,8 @@ namespace AutomaticTextureReplacer
             }
             catch (Exception exception)
             {
-                Mod.Log.WarnFormat("Could not save composed TiledTransition BaseColor diagnostic texture: path='{0}', error='{1}'",
-                    file, exception.Message);
+                /* Mod.Log.WarnFormat("Could not save composed TiledTransition BaseColor diagnostic texture: path='{0}', error='{1}'",
+                    file, exception.Message); */;
             }
         }
 
@@ -3264,8 +3277,8 @@ namespace AutomaticTextureReplacer
             }
             catch (Exception exception)
             {
-                Mod.Log.WarnFormat("Could not save composed {0} {1} diagnostic atlas: path='{2}', error='{3}'",
-                    atlasLabel, mapLabel, file, exception.Message);
+                /* Mod.Log.WarnFormat("Could not save composed {0} {1} diagnostic atlas: path='{2}', error='{3}'",
+                    atlasLabel, mapLabel, file, exception.Message); */;
             }
         }
 
@@ -3313,8 +3326,8 @@ namespace AutomaticTextureReplacer
             catch (Exception exception)
             {
                 s_ExportedTiledDiagnosticTextures.Remove(exportKey);
-                Mod.Log.WarnFormat("Could not save {0} {1} diagnostic texture: asset='{2}', error='{3}'",
-                    category, mapLabel, asset.name, exception.Message);
+                /* Mod.Log.WarnFormat("Could not save {0} {1} diagnostic texture: asset='{2}', error='{3}'",
+                    category, mapLabel, asset.name, exception.Message); */;
             }
             finally
             {
@@ -3368,10 +3381,10 @@ namespace AutomaticTextureReplacer
             string textureProperties = template == null
                 ? "<no material>"
                 : string.Join(",", template.GetTexturePropertyNames().OrderBy(name => name, StringComparer.Ordinal));
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road material inventory: piece='{0}', surface='{1}', material='{2}', shader='{3}', textureProperties=[{4}], surfaceMaps=[{5}]",
                 piece?.name ?? "<none>", surface?.name ?? "<none>", template?.name ?? "<none>",
-                template?.shader != null ? template.shader.name : "<none>", textureProperties, maps);
+                template?.shader != null ? template.shader.name : "<none>", textureProperties, maps); */;
         }
 
         private static void LogRoadMaterialClassification(RenderPrefab piece, SurfaceAsset surface,
@@ -3380,11 +3393,11 @@ namespace AutomaticTextureReplacer
             string key = (piece?.GetPrefabID().ToString() ?? "<no-piece>") + "|" +
                 (surface?.id.ToString() ?? surface?.name ?? "<no-surface>");
             if (!s_LoggedRoadMaterialClassifications.Add(key)) return;
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road material classification: piece='{0}', surface='{1}', material='{2}', shader='{3}', regions=[{4}], result='{5}'",
                 piece?.name ?? "<none>", surface?.name ?? "<none>", template?.name ?? "<none>",
                 template?.shader != null ? template.shader.name : "<none>",
-                regions == null || regions.Count == 0 ? "" : string.Join(",", regions), reason);
+                regions == null || regions.Count == 0 ? "" : string.Join(",", regions), reason); */;
         }
 
         private static void LogRoadAtlasUvLayout(RenderPrefab piece, int slotIndex, SurfaceAsset surface,
@@ -3459,16 +3472,16 @@ namespace AutomaticTextureReplacer
                             actual.Min.x, actual.Min.y, actual.Max.x, actual.Max.y,
                             actual.Max.x - actual.Min.x, actual.Max.y - actual.Min.y)
                         : "<none>";
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Road atlas UV layout: piece='{0}', slot={1}, surface='{2}', region='{3}', atlasUV=({4:F5},{5:F5})..({6:F5},{7:F5}), meshUV={8}",
                         piece?.name ?? "<none>", slotIndex, surface?.name ?? "<none>", regionId,
-                        expectedMinU, expectedMinV, expectedMaxU, expectedMaxV, actualText);
+                        expectedMinU, expectedMinV, expectedMaxU, expectedMaxV, actualText); */;
                 }
             }
             catch (Exception exception)
             {
-                Mod.Log.WarnFormat("Could not inspect road atlas UV layout: piece='{0}', slot={1}, surface='{2}', error='{3}'",
-                    piece?.name ?? "<none>", slotIndex, surface?.name ?? "<none>", exception.Message);
+                /* Mod.Log.WarnFormat("Could not inspect road atlas UV layout: piece='{0}', slot={1}, surface='{2}', error='{3}'",
+                    piece?.name ?? "<none>", slotIndex, surface?.name ?? "<none>", exception.Message); */;
             }
             finally
             {
@@ -4059,6 +4072,8 @@ namespace AutomaticTextureReplacer
                             replacement.SourceRegionId);
                         float coefficient = GetRoadTextureScaleMultiplier(scaleType) *
                             RoadAtlasScaleAdjustment;
+                        if (IsPedestrianStreetScaleType(scaleType))
+                            coefficient *= PedestrianStreetScaleAdjustment;
                         float atlasTileScaleMultiplier = coefficient * replacement.UvScaleMultiplier;
                         Texture target = replacement.Texture;
                         Texture2D loadedTarget = null;
@@ -4073,12 +4088,12 @@ namespace AutomaticTextureReplacer
                             }
                             if (target == null)
                             {
-                                Mod.Log.WarnFormat(
+                                /* Mod.Log.WarnFormat(
                                     "Road atlas replacement source could not be loaded: ruleId={0}, region='{1}', property='{2}', assetId='{3}', asset='{4}', materialTexture='{5}'",
                                     ruleId, replacement.SourceRegionId, property,
                                     replacement.Asset?.id.ToString() ?? "<none>",
                                     replacement.Asset?.name ?? "<no asset>",
-                                    replacement.Texture?.name ?? "<none>");
+                                    replacement.Texture?.name ?? "<none>"); */;
                                 continue;
                             }
 
@@ -4091,7 +4106,7 @@ namespace AutomaticTextureReplacer
                                     replacement.Region, originalAtlas.width, originalAtlas.height,
                                     atlasTileScaleMultiplier);
                                 float sourceWhRatio = target.width / (float)Mathf.Max(1, target.height);
-                                Mod.Log.InfoFormat(
+                                /* Mod.Log.InfoFormat(
                                     "Road atlas tiling calculation: ruleId={0}, region='{1}', source={2}x{3}, canvas={4}x{5}, block={6}x{7}, scaleType={8}, calibrationUvScale={9}, uvScale={10}, uvScaleMultiplier={11:F6}, coefficient={12:F6}, effectiveScaleMultiplier={13:F6}, resolutionMultiplier={14:F6}, sourceWHRatio={15:F6}, tileWidth=sourceWidth*effectiveScaleMultiplier*resolutionMultiplier={16:F2}, tileHeight=tileWidth/sourceWHRatio={17:F2}, repeats={18}x{19}, finalColumnSourceU1={20:F4}",
                                     ruleId, replacement.SourceRegionId, target.width, target.height,
                                     originalAtlas.width, originalAtlas.height, replacement.Region.Width,
@@ -4100,7 +4115,7 @@ namespace AutomaticTextureReplacer
                                     replacement.UvScaleMultiplier, coefficient, atlasTileScaleMultiplier,
                                     RoadTextureCalibrationWidth / Mathf.Max(1f, target.width), sourceWhRatio,
                                     layout.TileWidth, layout.TileHeight, layout.TilesX, layout.TilesY,
-                                    layout.FinalColumnSourceU1);
+                                    layout.FinalColumnSourceU1); */;
                             }
 
                             bool copyMaskAlphaOnly = property == "_MaskMap";
@@ -4178,7 +4193,7 @@ namespace AutomaticTextureReplacer
             catch (Exception exception)
             {
                 if (property == "_NormalMap")
-                    Mod.Log.Error(exception, "Could not compose " + cacheKeyPrefix + " road normal atlas");
+                    /* Mod.Log.Error(exception, "Could not compose " + cacheKeyPrefix + " road normal atlas"); */;
                 return null;
             }
             finally
@@ -4214,11 +4229,11 @@ namespace AutomaticTextureReplacer
             {
                 sourceMaterialTextureScale = capturedSourceMaterialTextureScale;
             }
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road texture tiling inputs: ruleId={0}, region='{1}', replacementResolution={2}x{3}, surfaceUvScale={4}, blockWidth={5}, materialTexture='{6}', sourceMaterialTextureScale=({7},{8}), destinationMaterialTextureScale=({9},{10})",
                 ruleId, region, sourceTexture.width, sourceTexture.height, surfaceUvScale, blockWidth,
                 workingTextureProperty, sourceMaterialTextureScale.x, sourceMaterialTextureScale.y,
-                materialTextureScale.x, materialTextureScale.y);
+                materialTextureScale.x, materialTextureScale.y); */;
         }
 
         private static Vector2 GetMaterialTextureScale(Material material, string textureProperty)
@@ -4255,7 +4270,7 @@ namespace AutomaticTextureReplacer
                 string.Equals(region, "tiled-median", StringComparison.Ordinal))
                 return RoadTextureScaleType.PedestrianTiledWorldspace;
             if (string.Equals(region, "tallinn", StringComparison.Ordinal))
-                return RoadTextureScaleType.RoadWorldspace;
+                return RoadTextureScaleType.PedestrianPathWorldspace;
             return RoadTextureScaleType.RoadWorldspace;
         }
 
@@ -4263,6 +4278,15 @@ namespace AutomaticTextureReplacer
         {
             return scaleType == RoadTextureScaleType.RoadEuSidewalkWorldspace ||
                 scaleType == RoadTextureScaleType.PedestrianTiledWorldspace;
+        }
+
+        private static bool IsPedestrianStreetScaleType(RoadTextureScaleType scaleType)
+        {
+            return scaleType == RoadTextureScaleType.PedestrianTiledWorldspace ||
+                scaleType == RoadTextureScaleType.PedestrianTiledAtlas ||
+                scaleType == RoadTextureScaleType.TiledMedian ||
+                scaleType == RoadTextureScaleType.PedestrianSidewalk ||
+                scaleType == RoadTextureScaleType.TransitionTilesAtlas;
         }
 
         private static float GetRoadTextureScaleMultiplier(RoadTextureScaleType scaleType)
@@ -4278,6 +4302,8 @@ namespace AutomaticTextureReplacer
                 case RoadTextureScaleType.GravelWorldspace:
                     return 1f;
                 case RoadTextureScaleType.RailroadWorldspace:
+                    return 1f;
+                case RoadTextureScaleType.PedestrianPathWorldspace:
                     return 1f;
                 case RoadTextureScaleType.PedestrianTiledWorldspace:
                     return 1f;
@@ -4665,6 +4691,14 @@ namespace AutomaticTextureReplacer
                 coefficient *= RoadWorldspaceScaleAdjustment;
                 if (HasAtlasVariant(scaleType))
                     coefficient *= RoadAtlasScaleAdjustment;
+                if (IsPedestrianStreetScaleType(scaleType))
+                    coefficient *= PedestrianStreetScaleAdjustment;
+                if (scaleType == RoadTextureScaleType.RailroadWorldspace)
+                    coefficient *= RailroadScaleAdjustment;
+                if (scaleType == RoadTextureScaleType.PedestrianPathWorldspace)
+                    coefficient *= PedestrianPathScaleAdjustment;
+                if (scaleType == RoadTextureScaleType.GravelWorldspace)
+                    coefficient *= GravelScaleAdjustment;
                 float appliedUvScaleMultiplier = uvScaleMultiplier;
                 // _WorldspaceUVScale transfer is temporarily disabled, so the
                 // scale compensation is applied in the generated texture only
@@ -4678,7 +4712,7 @@ namespace AutomaticTextureReplacer
                 {
                     float sourceWhRatio = sourceTexture.width /
                         (float)Mathf.Max(1, sourceTexture.height);
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Road worldspace tiling calculation: ruleId={0}, region='{1}', source={2}x{3}, target={4}x{5}, scaleType={6}, calibrationUvScale={7}, uvScale={8}, uvScaleMultiplier={9:F6}, appliedUvScaleMultiplier={10:F6}, coefficient={11:F6}, effectiveScaleMultiplier={12:F6}, destinationWidthBasis={13}, sourceWHRatio={14:F6}, tileWidth=targetWidth*effectiveScaleMultiplier={15:F2}, tileHeight=tileWidth/sourceWHRatio={16:F2}, repeats={17}x{18}",
                         ruleId, region, sourceTexture.width, sourceTexture.height,
                         destinationTexture.width, destinationTexture.height, scaleType, calibrationUvScale,
@@ -4686,7 +4720,7 @@ namespace AutomaticTextureReplacer
                         destinationTexture.width, sourceWhRatio,
                         tileWidth, tileHeight,
                         Mathf.Max(1, Mathf.CeilToInt(destinationTexture.width / tileWidth)),
-                        Mathf.Max(1, Mathf.CeilToInt(destinationTexture.height / tileHeight)));
+                        Mathf.Max(1, Mathf.CeilToInt(destinationTexture.height / tileHeight))); */;
                 }
 
                 GL.PushMatrix();

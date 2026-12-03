@@ -157,7 +157,7 @@ namespace AutomaticTextureReplacer
                 if (!s_ShaderUnavailableLogged)
                 {
                     s_ShaderUnavailableLogged = true;
-                    Mod.Log.Warn("GPU surface texture transform shader and its asset bundle are unavailable; normal-map fixes and GPU mask channel composition are skipped");
+                    /* Mod.Log.Warn("GPU surface texture transform shader and its asset bundle are unavailable; normal-map fixes and GPU mask channel composition are skipped"); */;
                 }
                 return null;
             }

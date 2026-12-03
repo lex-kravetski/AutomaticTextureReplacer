@@ -236,7 +236,7 @@ namespace AutomaticTextureReplacer
                 : ClampSurfaceScale(Mathf.Abs(defaultUvScale) > 0.0001f ? 1f / defaultUvScale : 1f);
             m_ActiveSurfaceScaleDefault = ClampSurfaceScale(Mathf.Abs(defaultUvScale) > 0.0001f ? 1f / defaultUvScale : 1f);
             m_ActiveSurfaceScaleCurrent = m_ActiveSurfaceScaleBefore;
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Surface scale default read: surface='{0}', origin='{1}', capturedUvScale={2}, liveUvScale={3}, liveSource='{4}', renderedAreaUvScale={5}, selectedUvScale={6}, defaultScale={7}, currentScale={8}, saved={9}",
                 surfaceId,
                 origin,
@@ -247,7 +247,7 @@ namespace AutomaticTextureReplacer
                 defaultUvScale,
                 m_ActiveSurfaceScaleDefault,
                 m_ActiveSurfaceScaleCurrent,
-                m_ActiveSurfaceScaleHadSavedValue);
+                m_ActiveSurfaceScaleHadSavedValue); */;
             m_ActiveSurfaceEdgeFadeHadSavedValue = m_SurfaceEdgeFadeValues.TryGetValue(surfaceId, out m_ActiveSurfaceEdgeFadeSavedValue);
             float2 defaultEdgeFade = m_SurfaceEdgeFadeBaseValues.TryGetValue(surfaceId, out float2 capturedEdgeFade)
                 ? capturedEdgeFade

@@ -100,6 +100,7 @@ namespace AutomaticTextureReplacer
         private bool m_DefaultRoadGrassNormalizationPending;
         private bool m_RoadStartupTexturePreGenerationScheduled;
         private readonly Dictionary<string, TextureAsset> m_RoadDefiningTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
+        private Texture m_RoadAtlasDefiningTexture;
         private TextureAsset m_RoadGrassDefiningTexture;
         private Texture m_RoadGrassPreviewTexture;
         private readonly Dictionary<int, RoadTextureGenerationState> m_RoadTextureGenerationStates = new Dictionary<int, RoadTextureGenerationState>();
@@ -805,31 +806,31 @@ namespace AutomaticTextureReplacer
         {
             if (!int.TryParse(requestedRuleId, out int ruleId))
             {
-                Mod.Log.WarnFormat("Road replacement button request has an invalid rule id: '{0}'", requestedRuleId);
+                /* Mod.Log.WarnFormat("Road replacement button request has an invalid rule id: '{0}'", requestedRuleId); */;
                 return;
             }
 
             bool hasGeneration = m_RoadTextureGenerationStates.TryGetValue(ruleId, out RoadTextureGenerationState generation);
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road replacement button request: requestedRuleId='{0}', ruleId={1}, hasTexturePreparation={2}, preparationStatus='{3}'",
                 requestedRuleId,
                 ruleId,
                 hasGeneration,
-                generation?.Task?.Status.ToString() ?? "<none>");
+                generation?.Task?.Status.ToString() ?? "<none>"); */;
 
             if (hasGeneration &&
                 (generation.Task == null || !generation.Task.IsCompleted))
             {
                 m_PendingRoadReplacementRules.Add(ruleId);
-                Mod.Log.InfoFormat("Road replacement queued until texture preparation completes: ruleId='{0}'", ruleId);
+                /* Mod.Log.InfoFormat("Road replacement queued until texture preparation completes: ruleId='{0}'", ruleId); */;
                 return;
             }
             if (generation != null && generation.Task != null && generation.Task.Status != TaskStatus.RanToCompletion)
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "Road replacement was not started because texture preparation failed or was cancelled: ruleId='{0}', status='{1}'",
                     ruleId,
-                    generation.Task.Status);
+                    generation.Task.Status); */;
                 return;
             }
 
@@ -893,6 +894,14 @@ namespace AutomaticTextureReplacer
             if (pedestrianStreet != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(pedestrianStreet,
                 out defaultPedestrianStreetPrefab))
             {
+                if (defaultRoadAtlasTexture == null)
+                {
+                    m_RoadDefiningTextures.Clear();
+                    TryFindRoadDefiningTextures(defaultPedestrianStreetPrefab,
+                        new HashSet<NetSectionPrefab>(),
+                        new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out defaultRoadAtlasTexture);
+                }
                 TryFindStandaloneRoadTexture(defaultPedestrianStreetPrefab, "TiledRoadWorldspace_BaseColor_",
                     out defaultTiledTexture);
                 TryFindTiledTransitionAtlasTexture(defaultPedestrianStreetPrefab,
@@ -903,11 +912,27 @@ namespace AutomaticTextureReplacer
             if (smallRoad != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(smallRoad, out NetGeometryPrefab smallRoadPrefab))
             {
                 m_RoadDefiningTextures.Clear();
+                m_RoadAtlasDefiningTexture = null;
                 m_RoadGrassDefiningTexture = null;
                 m_RoadGrassPreviewTexture = null;
                 TryFindRoadDefiningTextures(smallRoadPrefab, new HashSet<NetSectionPrefab>(),
                     new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-                m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out defaultRoadAtlasTexture);
+                if (m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out TextureAsset smallRoadAtlasTexture))
+                    defaultRoadAtlasTexture = smallRoadAtlasTexture;
+                if (defaultRoadAtlasTexture == null && fourLaneRoad != Entity.Null &&
+                    prefabSystem.TryGetPrefab<NetGeometryPrefab>(fourLaneRoad, out NetGeometryPrefab fourLaneRoadPrefab))
+                {
+                    m_RoadDefiningTextures.Clear();
+                    TryFindRoadDefiningTextures(fourLaneRoadPrefab, new HashSet<NetSectionPrefab>(),
+                        new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out defaultRoadAtlasTexture);
+                }
+                /* Mod.Log.InfoFormat(
+                    "Road catalog RoadEU atlas source: asset='{0}', materialTexture='{1}', materialTextureSize={2}x{3}",
+                    defaultRoadAtlasTexture?.name ?? "<none>",
+                    m_RoadAtlasDefiningTexture?.name ?? "<none>",
+                    m_RoadAtlasDefiningTexture?.width ?? 0,
+                    m_RoadAtlasDefiningTexture?.height ?? 0); */;
                 defaultGrassTexture = m_RoadGrassDefiningTexture;
                 NetGeometryPrefab iconPrefab = null;
                 if (fourLaneRoad != Entity.Null)
@@ -932,7 +957,11 @@ namespace AutomaticTextureReplacer
                 TextureAsset fallbackGravel = null;
                 TextureAsset fallbackTiled = null;
                 if (defaultGravelPrefab != null)
+                {
                     TryFindStandaloneRoadTexture(defaultGravelPrefab, "GravelWorldspace_BaseColor_", out fallbackGravel);
+                    if (fallbackGravel == null)
+                        TryFindStandaloneRoadTexture(defaultGravelPrefab, "GravelRoad_WorldspaceBaseColor_", out fallbackGravel);
+                }
                 if (defaultPedestrianStreetPrefab != null)
                     TryFindStandaloneRoadTexture(defaultPedestrianStreetPrefab, "TiledRoadWorldspace_BaseColor_", out fallbackTiled);
                 entries.Add(BuildRoadCatalogEntry(pedestrianPathPrefab, RoadAtlasRegions.PedestrianPathCatalogId,
@@ -978,18 +1007,27 @@ namespace AutomaticTextureReplacer
                     new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                 m_RoadDefiningTextures.TryGetValue("_BaseColorMap", out atlasDefiningTexture);
                 atlasDefiningTexture = atlasDefiningTexture ?? fallbackRoadAtlasTexture;
+                if (catalogId == RoadAtlasRegions.PedestrianPathCatalogId &&
+                    fallbackRoadAtlasTexture != null)
+                    atlasDefiningTexture = fallbackRoadAtlasTexture;
                 if (catalogId == RoadAtlasRegions.RoadEuCatalogId)
                     definingTexture = atlasDefiningTexture;
                 else if (catalogId == RoadAtlasRegions.PedestrianStreetCatalogId)
                     TryFindStandaloneRoadTexture(prefab, "TiledRoadWorldspace_BaseColor_", out definingTexture);
                 else
+                {
                     TryFindStandaloneRoadTexture(prefab, "PathwayPavementWorldspace_BaseColor_", out definingTexture);
+                    if (definingTexture == null)
+                        TryFindStandaloneRoadTexture(prefab, "PathwayTilesWorldspace_BaseColor_", out definingTexture);
+                }
             }
             else
             {
                 string prefix = catalogId == RoadAtlasRegions.GravelRoadCatalogId
                     ? "GravelWorldspace_BaseColor_" : "TrainGravelWorldspace_BaseColor_";
                 TryFindStandaloneRoadTexture(prefab, prefix, out definingTexture);
+                if (definingTexture == null && catalogId == RoadAtlasRegions.GravelRoadCatalogId)
+                    TryFindStandaloneRoadTexture(prefab, "GravelRoad_WorldspaceBaseColor_", out definingTexture);
                 if (definingTexture == null && catalogId == RoadAtlasRegions.RailwayCatalogId)
                     TryFindStandaloneRoadTexture(prefab, "Ballast_Tracks_BaseColor_", out definingTexture);
             }
@@ -1001,6 +1039,8 @@ namespace AutomaticTextureReplacer
             if (regions.Any(region => region.Id == "gravel"))
             {
                 TryFindStandaloneRoadTexture(prefab, "GravelWorldspace_BaseColor_", out TextureAsset gravelTexture);
+                if (gravelTexture == null)
+                    TryFindStandaloneRoadTexture(prefab, "GravelRoad_WorldspaceBaseColor_", out gravelTexture);
                 standaloneDefiningTextures["gravel"] = gravelTexture ?? fallbackGravelTexture;
             }
             if (regions.Any(region => region.Id == "tiled"))
@@ -1020,7 +1060,7 @@ namespace AutomaticTextureReplacer
 
             var areaEntries = new List<Dictionary<string, string>>();
             var loadedTextures = new Dictionary<TextureAsset, Texture2D>();
-            Texture2D atlasTexture = null;
+            Texture atlasTexture = m_RoadAtlasDefiningTexture;
             Texture2D grassTexture = null;
             bool loadedGrass = false;
             try
@@ -1034,7 +1074,18 @@ namespace AutomaticTextureReplacer
                     if (texture != null) loadedTextures[textureAsset] = texture;
                 }
                 if (atlasDefiningTexture != null)
-                    loadedTextures.TryGetValue(atlasDefiningTexture, out atlasTexture);
+                {
+                    if (loadedTextures.TryGetValue(atlasDefiningTexture, out Texture2D loadedAtlasTexture))
+                        atlasTexture = loadedAtlasTexture;
+                }
+                /* Mod.Log.InfoFormat(
+                    "Road catalog atlas preview source: catalog='{0}', asset='{1}', directTexture='{2}', selected='{3}', size={4}x{5}",
+                    catalogId,
+                    atlasDefiningTexture?.name ?? "<none>",
+                    m_RoadAtlasDefiningTexture?.name ?? "<none>",
+                    atlasTexture?.name ?? "<none>",
+                    atlasTexture?.width ?? 0,
+                    atlasTexture?.height ?? 0); */;
                 Texture2D tiledTransitionAtlasTexture = null;
                 if (fallbackTiledTransitionAtlasTexture != null)
                     loadedTextures.TryGetValue(fallbackTiledTransitionAtlasTexture, out tiledTransitionAtlasTexture);
@@ -1059,12 +1110,25 @@ namespace AutomaticTextureReplacer
                             : atlasTexture;
                     Texture atlasPreviewSource = isTiledTransitionRegion ? tiledTransitionAtlasTexture :
                         region.IsStandaloneMaterialRegion ? previewSource : atlasTexture;
+                    if (catalogId == RoadAtlasRegions.PedestrianPathCatalogId &&
+                        region.Id == "inner-curb" && fallbackRoadAtlasTexture != null &&
+                        loadedTextures.TryGetValue(fallbackRoadAtlasTexture, out Texture2D curbAtlasTexture))
+                        atlasPreviewSource = curbAtlasTexture;
                     string thumbnail = region.IsStandaloneMaterialRegion && !isTiledTransitionRegion
                         ? CaptureTexturePreview(previewSource, 128)
                         : atlasPreviewSource == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(atlasPreviewSource, region, 128);
                     string tooltipThumbnail = region.IsStandaloneMaterialRegion && !isTiledTransitionRegion
                         ? CaptureTexturePreview(previewSource, 384)
                         : atlasPreviewSource == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(atlasPreviewSource, region, 384, cropToMaximumSquare: true);
+                    /* Mod.Log.InfoFormat(
+                        "Road catalog region preview: catalog='{0}', region='{1}', standalone={2}, previewSource='{3}', atlasSource='{4}', thumbnail='{5}', tooltip='{6}'",
+                        catalogId,
+                        region.Id,
+                        region.IsStandaloneMaterialRegion,
+                        previewSource?.name ?? "<none>",
+                        atlasPreviewSource?.name ?? "<none>",
+                        string.IsNullOrEmpty(thumbnail) ? "<empty>" : thumbnail.StartsWith("Media/Placeholder", StringComparison.Ordinal) ? "<placeholder>" : "<data>",
+                        string.IsNullOrEmpty(tooltipThumbnail) ? "<empty>" : tooltipThumbnail.StartsWith("Media/Placeholder", StringComparison.Ordinal) ? "<placeholder>" : "<data>"); */;
                     areaEntries.Add(new Dictionary<string, string>
                     {
                         ["id"] = region.Id,
@@ -1230,7 +1294,8 @@ namespace AutomaticTextureReplacer
             string name = geometry?.name ?? string.Empty;
             bool isDefaultGravelRoad = name.IndexOf("Gravel Road", StringComparison.OrdinalIgnoreCase) >= 0;
             return !RoadPrefabPurpose.IsPathway(geometry) && (RoadPrefabPurpose.IsGravel(geometry) || isDefaultGravelRoad) &&
-                GeometryUsesStandaloneRoadTexture(geometry, "GravelWorldspace_BaseColor_", "Gravel_BaseColor_");
+                (GeometryUsesStandaloneRoadTexture(geometry, "GravelWorldspace_BaseColor_", "Gravel_BaseColor_") ||
+                 GeometryUsesStandaloneRoadTexture(geometry, "GravelRoad_WorldspaceBaseColor_", "GravelRoad_BaseColor_"));
         }
 
         private bool GeometryUsesRailway(NetGeometryPrefab geometry)
@@ -1242,7 +1307,8 @@ namespace AutomaticTextureReplacer
         private bool GeometryUsesPedestrianPath(NetGeometryPrefab geometry)
         {
             return RoadPrefabPurpose.IsPathway(geometry) ||
-                (GeometryUsesStandaloneRoadTexture(geometry, "PathwayPavementWorldspace_BaseColor_", "PathwayPavement3_BaseColor_") &&
+                ((GeometryUsesStandaloneRoadTexture(geometry, "PathwayPavementWorldspace_BaseColor_", "PathwayPavement3_BaseColor_") ||
+                  GeometryUsesStandaloneRoadTexture(geometry, "PathwayTilesWorldspace_BaseColor_", "PathwayTilesWorldspace_BaseColor_") ) &&
                     !GeometryUsesRoadEu(geometry));
         }
 
@@ -1350,6 +1416,13 @@ namespace AutomaticTextureReplacer
                         surface.LoadProperties(false);
                         loaded = true;
                         Material template = surface.GetTemplateMaterial();
+                        if (template != null && template.HasProperty("_BaseColorMap"))
+                        {
+                            Texture materialTexture = template.GetTexture("_BaseColorMap");
+                            if (materialTexture != null && materialTexture.name.StartsWith(
+                                RoadAtlasRegions.RoadEuBaseColorPrefix, StringComparison.OrdinalIgnoreCase))
+                                m_RoadAtlasDefiningTexture = materialTexture;
+                        }
                         bool grassNamed = IsGrassNamedForCatalog(piece.name) || IsGrassNamedForCatalog(surface.name) ||
                             IsGrassNamedForCatalog(template?.name);
                         if (grassNamed && template != null && template.HasProperty("_WorldspaceAlbedo"))
@@ -1404,6 +1477,12 @@ namespace AutomaticTextureReplacer
 
         private static string CaptureRoadRegionPreview(Texture source, RoadAtlasRegion region, int size, bool cropToMaximumSquare = false)
         {
+            if (source == null)
+            {
+                /* Mod.Log.WarnFormat("Could not crop a road atlas region preview: region='{0}', source='<none>'",
+                    region?.Id ?? "<none>"); */;
+                return null;
+            }
             int height = region.GetHeight(source.height);
             int maximumCropSide = Math.Min(region.Width, height);
             int cropSide = cropToMaximumSquare ? maximumCropSide : Math.Min(size, maximumCropSide);
@@ -1423,9 +1502,13 @@ namespace AutomaticTextureReplacer
                 readback.Apply(false, false);
                 return "data:image/png;base64," + Convert.ToBase64String(readback.EncodeToPNG());
             }
-            catch (Exception)
+            catch (Exception exception)
             {
-                /* Mod.Log.Warn(exception, "Could not crop a road atlas region preview: " + region.Name) */;
+                /* Mod.Log.WarnFormat(
+                    "Could not crop a road atlas region preview: region='{0}', source='{1}', sourceSize={2}x{3}, regionRect={4},{5} {6}x{7}, error='{8}'",
+                    region?.Id ?? "<none>", source.name, source.width, source.height,
+                    region?.X ?? 0, region?.Y ?? 0, region?.Width ?? 0, region?.Height ?? 0,
+                    exception.Message); */;
                 return null;
             }
             finally

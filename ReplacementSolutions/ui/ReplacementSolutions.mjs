@@ -10,7 +10,7 @@ const register = (moduleRegistry) => {
   const api = window["cs2/api"];
   const ui = window["cs2/ui"] || {};
   if (!React || !api) {
-    console.log("[ReplacementSolutions] UI globals are unavailable");
+    /* console.log("[ReplacementSolutions] UI globals are unavailable"); */;
     return;
   }
 
@@ -661,7 +661,7 @@ const register = (moduleRegistry) => {
     }, [catalogJson]);
     const roadCatalog = React.useMemo(() => {
       try { return JSON.parse(roadCatalogJson || "[]"); }
-      catch (error) { console.error("[ReplacementSolutions] Invalid road catalog", error); return []; }
+      catch (error) { /* console.error("[ReplacementSolutions] Invalid road catalog", error); */; return []; }
     }, [roadCatalogJson]);
     const areaCatalog = React.useMemo(() => {
       try {
@@ -731,7 +731,7 @@ const register = (moduleRegistry) => {
         try {
           setCollapsedGroups(JSON.parse(collapsedGroupsJson || "{}"));
         } catch (error) {
-          console.error("[ReplacementSolutions] Invalid collapsed groups state", error);
+          /* console.error("[ReplacementSolutions] Invalid collapsed groups state", error); */;
           setCollapsedGroups({});
         }
         lastSelection.current = null;
@@ -840,7 +840,7 @@ const register = (moduleRegistry) => {
         const saveTrigger = isRoadRulesContext ? "saveRoadRules" : pickerContext.kind === "areas" ? "saveAreaRules" : "saveRules";
         trigger("replacementsolutions", saveTrigger, JSON.stringify(updatedRules));
       } catch (error) {
-        console.error("[ReplacementSolutions] Failed to apply picker selection", error);
+        /* console.error("[ReplacementSolutions] Failed to apply picker selection", error); */;
       }
       closePicker();
     };
@@ -1106,7 +1106,7 @@ const register = (moduleRegistry) => {
     const areaCatalogById = React.useMemo(() => new Map(areaCatalog.map((industry) => [industry.id, industry])), [areaCatalog]);
     const roadCatalog = React.useMemo(() => {
       try { return JSON.parse(roadCatalogJson || "[]"); }
-      catch (error) { console.error("[ReplacementSolutions] Invalid road catalog", error); return []; }
+      catch (error) { /* console.error("[ReplacementSolutions] Invalid road catalog", error); */; return []; }
     }, [roadCatalogJson]);
     const roadCatalogById = React.useMemo(() => new Map(roadCatalog.map((road) => [road.id, road])), [roadCatalog]);
     const roadRuleGroups = React.useMemo(() => {
@@ -1134,7 +1134,7 @@ const register = (moduleRegistry) => {
           Number.isFinite(Number(rule.id)) ? Math.max(highest, Number(rule.id)) : highest, 0);
         nextRuleId.current = Math.max(nextRuleId.current, highestNumericId + 1);
       } catch (error) {
-        console.error("[ReplacementSolutions] Invalid saved rules", error);
+        /* console.error("[ReplacementSolutions] Invalid saved rules", error); */;
         rulesRef.current = [];
         setRules([]);
       }
@@ -1177,7 +1177,7 @@ const register = (moduleRegistry) => {
         setRoadRules(normalized);
         if (migrated) trigger("replacementsolutions", "saveRoadRules", JSON.stringify(normalized));
         nextRuleId.current = Math.max(nextRuleId.current, normalized.reduce((highest, rule) => Number.isFinite(Number(rule.id)) ? Math.max(highest, Number(rule.id)) : highest, 0) + 1);
-      } catch (error) { console.error("[ReplacementSolutions] Invalid saved road rules", error); roadRulesRef.current = []; setRoadRules([]); }
+      } catch (error) { /* console.error("[ReplacementSolutions] Invalid saved road rules", error); */; roadRulesRef.current = []; setRoadRules([]); }
     }, [roadsRulesJson]);
     const persistRules = React.useCallback((nextRules) => {
       rulesRef.current = nextRules;
@@ -1531,7 +1531,7 @@ const register = (moduleRegistry) => {
     const onScaleSliderChange = (...args) => {
       const rawValue = readSliderNumber(...args);
       const numericPosition = Math.max(1, Math.min(50, readSliderDirectValue(...args)));
-      console.info("[Replacement Solutions] Slider value: Scale", { raw: rawValue, position: numericPosition, maximum: 50 });
+      /* console.info("[Replacement Solutions] Slider value: Scale", { raw: rawValue, position: numericPosition, maximum: 50 }); */;
       setSliderPosition(numericPosition);
       onChange(numericPosition);
     };
@@ -1543,7 +1543,7 @@ const register = (moduleRegistry) => {
       const rawValue = readSliderNumber(...args);
       const numericValue = Math.max(0, Math.min(10, readSliderDirectValue(...args)));
       const appliedValue = roundSliderDisplayValue(numericValue);
-      console.info("[Replacement Solutions] Slider value: Edge fade", { raw: rawValue, applied: appliedValue, maximum: 10 });
+      /* console.info("[Replacement Solutions] Slider value: Edge fade", { raw: rawValue, applied: appliedValue, maximum: 10 }); */;
       setEdgeFadePosition(numericValue);
       trigger("replacementsolutions", "setSurfaceEdgeFadePreview", String(appliedValue));
     };
@@ -1551,7 +1551,7 @@ const register = (moduleRegistry) => {
       const rawValue = readSliderNumber(...args);
       const numericValue = Math.max(0, Math.min(10, readSliderDirectValue(...args)));
       const appliedValue = roundSliderDisplayValue(numericValue);
-      console.info("[Replacement Solutions] Slider value: Edge noise", { raw: rawValue, applied: appliedValue, maximum: 10 });
+      /* console.info("[Replacement Solutions] Slider value: Edge noise", { raw: rawValue, applied: appliedValue, maximum: 10 }); */;
       setEdgeNoisePosition(numericValue);
       trigger("replacementsolutions", "setSurfaceEdgeNoisePreview", String(appliedValue));
     };

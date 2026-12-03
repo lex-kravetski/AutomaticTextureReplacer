@@ -226,6 +226,7 @@ namespace AutomaticTextureReplacer
             GravelRoad[0],
             TiledRoad[0],
             RoadEu.First(region => region.Id == "roadway"),
+            RoadEu.First(region => region.Id == "inner-curb"),
         };
 
         // A pedestrian street has the same replaceable road parts as a normal
