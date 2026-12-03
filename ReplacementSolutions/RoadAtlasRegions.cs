@@ -99,7 +99,6 @@ namespace AutomaticTextureReplacer
         public const int TiledRoadAtlasWidth = 1024;
         public const int TiledRoadTransitionAtlasWidth = 512;
         public const string RoadEuCatalogId = "RoadAreaSet:RoadEU";
-        public const string GravelRoadCatalogId = "RoadAreaSet:GravelRoad";
         public const string RailwayCatalogId = "RoadAreaSet:Railway";
         public const string PedestrianPathCatalogId = "RoadAreaSet:PedestrianPath";
         public const string PedestrianStreetCatalogId = "RoadAreaSet:PedestrianStreet";
@@ -142,15 +141,12 @@ namespace AutomaticTextureReplacer
                 bleedLeft: 33, bleedRight: 38),
             new RoadAtlasRegion("median", "Median", 1664, 63, 83, 448,
                 bleedLeft: 48, bleedRight: 76, bleedTop: 59, bleedBottom: 385),
-        };
-
-        // Gravel roads and railway tracks do not use the RoadEU atlas. Their
-        // replaceable surface is a single world-space material slot.
-        public static readonly IReadOnlyList<RoadAtlasRegion> GravelRoad = new List<RoadAtlasRegion>
-        {
             new RoadAtlasRegion("gravel", "Gravel", 0, 0, 1, 1,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+            new RoadAtlasRegion("ruts", "Ruts", 0, 0, 1, 1,
+                colorTextureProperty: "_BaseColorMap", normalTextureProperty: "_NormalMap",
+                maskTextureProperty: "_MaskMap", isStandaloneMaterialRegion: true),
         };
 
         public static readonly IReadOnlyList<RoadAtlasRegion> Railway = new List<RoadAtlasRegion>
@@ -223,7 +219,7 @@ namespace AutomaticTextureReplacer
         public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianPathRegions = new List<RoadAtlasRegion>
         {
             TallinnSurface[0],
-            GravelRoad[0],
+            RoadEu.First(region => region.Id == "gravel"),
             TiledRoad[0],
             RoadEu.First(region => region.Id == "roadway"),
             RoadEu.First(region => region.Id == "inner-curb"),
@@ -233,12 +229,12 @@ namespace AutomaticTextureReplacer
         // road. TiledRoad and TiledMedian are included as pedestrian-street
         // surfaces.
         public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianStreetRegions =
-            SelectableRoadRegions().Concat(TiledMedian).Concat(TiledTransitionAtlas).ToList();
+            SelectableRoadRegions().Where(region => region.Id != "gravel" && region.Id != "ruts")
+                .Concat(TiledMedian).Concat(TiledTransitionAtlas).ToList();
 
         public static IEnumerable<RoadAtlasRegion> RegionsForCatalog(string catalogId)
         {
             if (catalogId == RoadEuCatalogId) return SelectableRoadRegions();
-            if (catalogId == GravelRoadCatalogId) return GravelRoad;
             if (catalogId == RailwayCatalogId) return Railway;
             if (catalogId == PedestrianPathCatalogId) return PedestrianPathRegions;
             if (catalogId == PedestrianStreetCatalogId) return PedestrianStreetRegions;
@@ -247,7 +243,7 @@ namespace AutomaticTextureReplacer
 
         public static RoadAtlasRegion FindRegion(string id)
         {
-            return RoadEu.Concat(GravelRoad).Concat(Railway).Concat(TallinnSurface).Concat(TiledRoad)
+            return RoadEu.Concat(Railway).Concat(TallinnSurface).Concat(TiledRoad)
                 .Concat(TiledMedian).Concat(TiledTransitionAtlas)
                 .FirstOrDefault(region => string.Equals(region.Id, id, StringComparison.Ordinal));
         }
@@ -259,7 +255,7 @@ namespace AutomaticTextureReplacer
 
         public static IEnumerable<RoadAtlasRegion> SelectableRoadRegions()
         {
-            string[] order = { "roadway", "tiled", "sidewalk", "grass", "inner-curb", "median" };
+            string[] order = { "roadway", "tiled", "sidewalk", "grass", "inner-curb", "median", "gravel", "ruts" };
             foreach (string id in order)
             {
                 RoadAtlasRegion region = FindRegion(id);

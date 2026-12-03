@@ -305,6 +305,24 @@ namespace AutomaticTextureReplacer
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", colorProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", normalProperty);
                 CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", maskProperty);
+                if (sourceRegionId == "ruts")
+                {
+                    // The updated gravel-road rut layer uses TiremarkConcrete's
+                    // ordinary material slots. Keep aliases for an alternate
+                    // Dirt world-space representation as well.
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", "_WorldspaceAlbedo");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", "_WorldspaceNormalMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", "_WorldspaceMaskMap");
+                }
+                if (sourceRegionId == "roadway")
+                {
+                    // Gravel intersections use the direct GravelLane material
+                    // slots for their carriageway. Keep direct aliases in
+                    // addition to the normal RoadEU world-space slots.
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", "_BaseColorMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", "_NormalMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", "_MaskMap");
+                }
                 // Tiled materials exist in both world-space and atlas-backed
                 // variants. Keep aliases for the atlas slots as well, so a
                 // Tiled Median piece is replaced regardless of which shader
@@ -435,6 +453,9 @@ namespace AutomaticTextureReplacer
             if (!TryGetRenderedAreaTexture(replacement.RenderedArea, replacement.RuntimeMaterial,
                 sourceProperty, alternateMaterialProperty, out TextureAsset asset, out Texture materialTexture))
             {
+                if (region.Id == "ruts")
+                    Mod.Log.WarnFormat("Road rut source map missing: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}'",
+                        ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty);
                 /* if (sourceProperty == "_NormalMap")
                 {
                     Material prefabMaterial = replacement.RenderedArea.m_Material;
@@ -495,6 +516,12 @@ namespace AutomaticTextureReplacer
             }
             string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
             RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
+            if (region.Id == "ruts")
+                Mod.Log.InfoFormat("Road rut source map captured: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}', asset='{4}', materialTexture='{5}'",
+                    ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty,
+                    asset == null ? "<none>" : asset.name + "#" + asset.id,
+                    materialTexture == null ? "<none>" : materialTexture.name + "#" + materialTexture.GetInstanceID() +
+                        "(" + materialTexture.width + "x" + materialTexture.height + ")");
             /* if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
                 Mod.Log.InfoFormat("Road transition replacement input: ruleId={0}, region='{1}', surface='{2}', destination='{3}', asset='{4}', texture='{5}'",
                     ruleId, region.Id, replacement.Prefab.name, destinationProperty,

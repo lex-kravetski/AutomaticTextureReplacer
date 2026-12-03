@@ -68,8 +68,18 @@ namespace AutomaticTextureReplacer
             // ToolOutputSystem consumes the preview.
             updateSystem.UpdateAfter<RoadReplacementCommitSystem, GenerateEdgesSystem>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<RoadReplacementCommitSystem, ToolOutputSystem>(SystemUpdatePhase.ToolUpdate);
+            // LaneSystem rebuilds live sublane references and render batches.
+            // Patch replacement lanes immediately before it so the game's
+            // refresh cannot put the original rut material back afterward.
+            updateSystem.UpdateBefore<RoadTransitionCompositionLaneSystem, LaneSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadTransitionCompositionLaneSystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
+            // LaneSystem can rebuild the live sublane once more during its
+            // update. Re-assert the replacement after that rebuild and before
+            // rendering consumes the batches.
+            updateSystem.UpdateAfter<RoadTransitionCompositionLaneAfterSystem, LaneSystem>(SystemUpdatePhase.PreCulling);
+            updateSystem.UpdateBefore<RoadTransitionCompositionLaneAfterSystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateAfter<RoadReplacementTraceSystem, BatchMeshSystem>(SystemUpdatePhase.PreCulling);
+            updateSystem.UpdateAfter<RoadReplacementTraceSystem, BatchInstanceSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementVisibilitySystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);
             updateSystem.UpdateBefore<NewBuildingSurfaceReplacementSystem, GenerateAreasSystem>(SystemUpdatePhase.Modification1);
