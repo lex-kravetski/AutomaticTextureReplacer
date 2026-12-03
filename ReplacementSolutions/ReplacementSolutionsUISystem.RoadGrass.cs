@@ -89,15 +89,23 @@ namespace AutomaticTextureReplacer
 
         private static bool IsBuiltInGrassSurface(SurfacePrefab prefab, RenderedArea rendered)
         {
+            Material material = rendered?.m_Material;
             if (IsGrassTextureName(ResolveTextureAsset(rendered.m_BaseColorMap)?.name) ||
                 IsGrassTextureName(ResolveTextureAsset(rendered.m_NormalMap)?.name) ||
-                IsGrassTextureName(rendered.m_Material?.GetTexture("_BaseColorMap")?.name) ||
-                IsGrassTextureName(rendered.m_Material?.GetTexture("_WorldspaceAlbedo")?.name))
+                IsGrassTextureName(GetMaterialTextureName(material, "_BaseColorMap")) ||
+                IsGrassTextureName(GetMaterialTextureName(material, "_WorldspaceAlbedo")))
             {
                 return true;
             }
 
             return IsGrassNamedForCatalog(prefab.name);
+        }
+
+        private static string GetMaterialTextureName(Material material, string property)
+        {
+            return material != null && material.HasProperty(property)
+                ? material.GetTexture(property)?.name
+                : null;
         }
 
         private static RoadGrassMaterialDefaults CreateRoadGrassMaterialDefaults(RenderedArea rendered)
@@ -170,7 +178,8 @@ namespace AutomaticTextureReplacer
                 string materialName = template?.name ?? string.Empty;
                 if (materialName.StartsWith("Batch (", StringComparison.Ordinal) && materialName.EndsWith(")", StringComparison.Ordinal))
                     materialName = materialName.Substring(7, materialName.Length - 8);
-                if (materialName.StartsWith("RoadGrass_", StringComparison.OrdinalIgnoreCase))
+                if (material.name.StartsWith("RoadGrass", StringComparison.OrdinalIgnoreCase) ||
+                    materialName.StartsWith("RoadGrass", StringComparison.OrdinalIgnoreCase))
                     return true;
 
                 return material.textures != null &&

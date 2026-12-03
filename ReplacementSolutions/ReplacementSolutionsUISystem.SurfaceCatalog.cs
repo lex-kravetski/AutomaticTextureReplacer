@@ -1461,18 +1461,49 @@ namespace AutomaticTextureReplacer
             return icon ?? ImageSystem.GetThumbnail(prefab) ?? "Media/Placeholder.svg";
         }
 
-        private static string GetAssetIcon(SurfacePrefab prefab)
+        private static string GetAssetIcon(PrefabBase prefab)
         {
-            // Asset Icon Library registers its surface icons under this host. Use its flat
-            // surface artwork ahead of a vanilla isometric prefab icon.
-            string iconName = typeof(SurfacePrefab).Name + "." + prefab.name + ".svg";
-            string userData = Path.Combine(
+            // Asset Icon Library uses coui://ail/ for files in its thumbnail
+            // roots. Since the recent library update, some files are named
+            // with the full prefab id and some existing packs still use the
+            // prefab name. Probe both forms and all supported image types.
+            if (prefab == null)
+            {
+                return null;
+            }
+
+            string prefabType = prefab.GetType().Name;
+            string prefabId = prefab.GetPrefabID().ToString();
+            string[] iconStems =
+            {
+                prefabType + "." + prefab.name,
+                prefabType + "." + prefabId,
+            };
+            string[] extensions = { ".svg", ".png", ".jpg", ".jpeg" };
+            string iconRoot = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "AppData", "LocalLow", "Colossal Order", "Cities Skylines II", "ModsData",
-                "AssetIconLibrary", ".Thumbnails", iconName);
-            if (File.Exists(userData))
+                "AssetIconLibrary");
+            string[] thumbnailRoots =
             {
-                return "coui://ail/" + iconName;
+                Path.Combine(iconRoot, ".Thumbnails"),
+                Path.Combine(iconRoot, ".CustomThumbnails"),
+                Path.Combine(iconRoot, "CustomThumbnails"),
+            };
+
+            foreach (string thumbnailRoot in thumbnailRoots)
+            {
+                foreach (string stem in iconStems)
+                {
+                    foreach (string extension in extensions)
+                    {
+                        string iconName = stem + extension;
+                        if (File.Exists(Path.Combine(thumbnailRoot, iconName)))
+                        {
+                            return "coui://ail/" + iconName;
+                        }
+                    }
+                }
             }
 
             string icon = ImageSystem.GetIcon(prefab);

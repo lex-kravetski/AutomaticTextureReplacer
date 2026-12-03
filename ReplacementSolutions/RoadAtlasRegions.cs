@@ -72,12 +72,12 @@ namespace AutomaticTextureReplacer
     internal sealed class RoadAtlasTextureLayer
     {
         public string MaterialProperty { get; }
-        public string TextureAssetName { get; }
+        public string TextureAssetPrefix { get; }
         public bool IsSrgb { get; }
-        public RoadAtlasTextureLayer(string materialProperty, string textureAssetName, bool isSrgb)
+        public RoadAtlasTextureLayer(string materialProperty, string textureAssetPrefix, bool isSrgb)
         {
             MaterialProperty = materialProperty;
-            TextureAssetName = textureAssetName;
+            TextureAssetPrefix = textureAssetPrefix;
             IsSrgb = isSrgb;
         }
     }
@@ -103,14 +103,23 @@ namespace AutomaticTextureReplacer
         public const string RailwayCatalogId = "RoadAreaSet:Railway";
         public const string PedestrianPathCatalogId = "RoadAreaSet:PedestrianPath";
         public const string PedestrianStreetCatalogId = "RoadAreaSet:PedestrianStreet";
-        public const string DefiningTexturePrefix = "RoadEU_BaseColor_";
+        public const string RoadEuBaseColorPrefix = "RoadEU_BaseColor_";
+        public const string RoadEuNormalPrefix = "RoadEU_Normal_";
+        public const string RoadEuMaskPrefix = "RoadEU_MaskMap_";
+        public const string TiledRoadBaseColorPrefix = "TiledRoad_BaseColor_";
+        public const string TiledRoadNormalPrefix = "TiledRoad_Normal_";
+        public const string TiledRoadMaskPrefix = "TiledRoad_MaskMap_";
+        public const string RoadTransitionBaseColorPrefix = "RoadTransition_BaseColor_";
+        public const string RoadTransitionNormalPrefix = "RoadTransition_Normal_";
+        public const string RoadTransitionMaskPrefix = "RoadTransition_MaskMap_";
+        public const string DefiningTexturePrefix = RoadEuBaseColorPrefix;
 
         // Small Road inventory: include only TextureAssets whose names begin with RoadEU_.
         public static readonly IReadOnlyList<RoadAtlasTextureLayer> RoadEuTextureLayers = new List<RoadAtlasTextureLayer>
         {
-            new RoadAtlasTextureLayer("_BaseColorMap", "RoadEU_BaseColor_fcd6e988046753d4682cb5472360a801", true),
-            new RoadAtlasTextureLayer("_NormalMap", "RoadEU_Normal_0f7d11c19a1d7dc4aba9ef85b90f7f8c", false),
-            new RoadAtlasTextureLayer("_MaskMap", "RoadEU_MaskMap_2c3140860fed2b34da0146470995c6c6", false),
+            new RoadAtlasTextureLayer("_BaseColorMap", RoadEuBaseColorPrefix, true),
+            new RoadAtlasTextureLayer("_NormalMap", RoadEuNormalPrefix, false),
+            new RoadAtlasTextureLayer("_MaskMap", RoadEuMaskPrefix, false),
         };
 
         public static readonly IReadOnlyList<RoadAtlasRegion> RoadEu = new List<RoadAtlasRegion>

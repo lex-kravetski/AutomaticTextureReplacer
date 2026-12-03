@@ -17,6 +17,22 @@ namespace AutomaticTextureReplacer
     public sealed partial class ReplacementSolutionsUISystem
     {
         private int m_RoadTextureFrameCounter;
+        private static Texture2D s_NeutralRoadNormalTexture;
+
+        private static Texture2D GetNeutralRoadNormalTexture()
+        {
+            if (s_NeutralRoadNormalTexture != null) return s_NeutralRoadNormalTexture;
+
+            s_NeutralRoadNormalTexture = new Texture2D(1, 1, TextureFormat.RGBA32, false, true)
+            {
+                name = "ReplacementSolutions Neutral Road Normal",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Point,
+            };
+            s_NeutralRoadNormalTexture.SetPixel(0, 0, new Color32(255, 128, 128, 128));
+            s_NeutralRoadNormalTexture.Apply(false, false);
+            return s_NeutralRoadNormalTexture;
+        }
 
         private sealed class RoadTextureGenerationState
         {
@@ -166,7 +182,7 @@ namespace AutomaticTextureReplacer
                     catch (Exception exception)
                     {
                         state.CaptureError = exception;
-                        /* Mod.Log.Error(exception, "Could not prepare RoadEU textures for rule " + rule.id) */;
+                        Mod.Log.Error(exception, "Could not prepare road replacement textures for rule " + rule.id);
                     }
                     state.CaptureFinished = true;
                     CompleteRoadTexturePreparation(state);
@@ -184,9 +200,7 @@ namespace AutomaticTextureReplacer
 
                 bool succeeded = state.Task.Status == TaskStatus.RanToCompletion;
                 if (state.Task.IsFaulted)
-                    {
-                        /* Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key) */;
-                    }
+                    Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key);
                 else if (succeeded)
                     {
                         /* Mod.Log.InfoFormat("Road texture source capture completed: ruleId='{0}'", entry.Key) */;
@@ -235,6 +249,11 @@ namespace AutomaticTextureReplacer
 
         private void GenerateRoadRuleTextures(RoadTextureRule rule, RoadTextureGenerationState generation)
         {
+            Mod.Log.InfoFormat(
+                "Road texture source preparation started: ruleId={0}, mappings={1}, sourceIds=[{2}]",
+                rule.id,
+                rule.roadAreaReplacements?.Count ?? 0,
+                string.Join(",", rule.sourceRoadIds ?? new List<string>()));
             RoadTextureSourceRegistry.ClearRule(rule.id);
 
             var replacementSurfaces = new Dictionary<string, RoadSurfaceInfo>(StringComparer.Ordinal);
@@ -351,12 +370,14 @@ namespace AutomaticTextureReplacer
             // as the roadway. Preserve it from the selected replacement so a
             // replacement does not inherit the built-in grass scale/tint
             // combination that can make the result appear nearly black.
-            CaptureOptionalMaterialFloat(parameters, material, "_WorldspaceUVScale");
+            /* CaptureOptionalMaterialFloat(parameters, material, "_WorldspaceUVScale"); */
             float textureUvScale = Mathf.Abs(renderedArea.m_UVScale);
+            string scaleSource = "RenderedArea.m_UVScale";
             if (TryReadSurfaceUvScale(surfaceInfo.Entity, renderedArea,
-                    out float liveUvScale, out _))
+                    out float liveUvScale, out string liveScaleSource))
             {
                 textureUvScale = Mathf.Abs(liveUvScale);
+                scaleSource = liveScaleSource;
             }
             if (textureUvScale <= 0.0001f) textureUvScale = 1f;
             string surfaceId = surfaceInfo.Prefab.GetPrefabID().ToString();
@@ -366,6 +387,16 @@ namespace AutomaticTextureReplacer
             if (defaultUvScale <= 0.0001f) defaultUvScale = textureUvScale;
             parameters.DefaultTextureUvScale = defaultUvScale;
             parameters.TextureUvScale = textureUvScale > 0.0001f ? textureUvScale : 1f;
+            // The generated road material and the tiling calculation must use
+            // the same scale that controls the visible source surface.
+            /* parameters.Floats["_WorldspaceUVScale"] = textureUvScale; */
+            /* Mod.Log.InfoFormat(
+                "Road source scale captured: surface='{0}', defaultUvScale={1}, uvScale={2}, source='{3}', renderedAreaUvScale={4}",
+                surfaceInfo.Prefab.name,
+                defaultUvScale,
+                textureUvScale,
+                scaleSource ?? "<none>",
+                renderedArea.m_UVScale); */
             return parameters;
         }
 
@@ -431,6 +462,15 @@ namespace AutomaticTextureReplacer
                 {
                     /* Mod.Log.WarnFormat("Road replacement map not found: ruleId='{0}', area='{1}', surface='{2}', map='{3}'",
                         ruleId, region.Name, replacement.Prefab.name, sourceProperty) */;
+                }
+                if (sourceProperty == "_NormalMap")
+                {
+                    string[] neutralKeywords = Array.Empty<string>();
+                    if (destinationProperty == "_NormalMap")
+                        RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, null,
+                            GetNeutralRoadNormalTexture(), neutralKeywords);
+                    else if (destinationProperty == "_WorldspaceNormalMap")
+                        RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, null, null, neutralKeywords);
                 }
                 return;
             }
