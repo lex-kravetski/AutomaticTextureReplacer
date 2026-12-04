@@ -454,8 +454,8 @@ namespace AutomaticTextureReplacer
                 sourceProperty, alternateMaterialProperty, out TextureAsset asset, out Texture materialTexture))
             {
                 if (region.Id == "ruts")
-                    Mod.Log.WarnFormat("Road rut source map missing: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}'",
-                        ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty);
+                    /* Mod.Log.WarnFormat("Road rut source map missing: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}'",
+                        ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty); */;
                 /* if (sourceProperty == "_NormalMap")
                 {
                     Material prefabMaterial = replacement.RenderedArea.m_Material;
@@ -517,11 +517,11 @@ namespace AutomaticTextureReplacer
             string[] keywords = sourceMaterial != null ? sourceMaterial.shaderKeywords : Array.Empty<string>();
             RoadTextureSourceRegistry.Register(ruleId, region.Id, destinationProperty, asset, materialTexture, keywords);
             if (region.Id == "ruts")
-                Mod.Log.InfoFormat("Road rut source map captured: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}', asset='{4}', materialTexture='{5}'",
+                /* Mod.Log.InfoFormat("Road rut source map captured: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}', asset='{4}', materialTexture='{5}'",
                     ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty,
                     asset == null ? "<none>" : asset.name + "#" + asset.id,
                     materialTexture == null ? "<none>" : materialTexture.name + "#" + materialTexture.GetInstanceID() +
-                        "(" + materialTexture.width + "x" + materialTexture.height + ")");
+                        "(" + materialTexture.width + "x" + materialTexture.height + ")"); */;
             /* if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
                 Mod.Log.InfoFormat("Road transition replacement input: ruleId={0}, region='{1}', surface='{2}', destination='{3}', asset='{4}', texture='{5}'",
                     ruleId, region.Id, replacement.Prefab.name, destinationProperty,

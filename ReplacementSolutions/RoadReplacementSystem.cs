@@ -537,17 +537,17 @@ namespace AutomaticTextureReplacer
                         if (!EntityManager.HasComponent<BatchesUpdated>(laneEntity))
                             EntityManager.AddComponent<BatchesUpdated>(laneEntity);
                         changedLanes++;
-                        Mod.Log.InfoFormat(
+                        /* Mod.Log.InfoFormat(
                             "Road transition live sublane updated: road={0}, lane={1}, sourcePrefab='{2}', targetPrefab='{3}'",
                             road, laneEntity, m_PrefabSystem.GetPrefabName(sourceLane),
-                            m_PrefabSystem.GetPrefabName(replacementLane));
+                            m_PrefabSystem.GetPrefabName(replacementLane)); */
                     }
                 }
             }
 
             if (changedLanes > 0)
-                Mod.Log.InfoFormat("Road transition live sublanes updated: lanes={0}",
-                    changedLanes);
+                /* Mod.Log.InfoFormat("Road transition live sublanes updated: lanes={0}",
+                    changedLanes); */;
             return changedLanes;
         }
 
@@ -599,8 +599,8 @@ namespace AutomaticTextureReplacer
                     }
                 }
                 if (cacheChanged > 0)
-                    Mod.Log.InfoFormat("Road replacement prefab lane references patched: ruleId={0}, total={1}, subLanes={2}, compositionLanes={3}",
-                        cache.RuleId, cacheChanged, subLaneChanges, compositionChanges);
+                    /* Mod.Log.InfoFormat("Road replacement prefab lane references patched: ruleId={0}, total={1}, subLanes={2}, compositionLanes={3}",
+                        cache.RuleId, cacheChanged, subLaneChanges, compositionChanges); */;
             }
             return changed;
         }
@@ -2264,8 +2264,8 @@ namespace AutomaticTextureReplacer
             string cacheKey = source.GetPrefabID().ToString();
             if (candidateHasRoadReplacementTexture && s_LoggedRoadLaneDiagnostics.Add(ruleId + "|" + cacheKey))
             {
-                Mod.Log.InfoFormat("Road material lane candidate: ruleId={0}, source='{1}', prefabId={2}, meshes={3}",
-                    ruleId, source.name, cacheKey, source.m_Meshes?.Length ?? 0);
+                /* Mod.Log.InfoFormat("Road material lane candidate: ruleId={0}, source='{1}', prefabId={2}, meshes={3}",
+                    ruleId, source.name, cacheKey, source.m_Meshes?.Length ?? 0); */
                 LogRoadTransitionLaneStructure(source);
             }
             if (cache.CrosswalkLanes.TryGetValue(cacheKey, out NetLaneGeometryPrefab cached) && cached != null)
@@ -2353,8 +2353,8 @@ namespace AutomaticTextureReplacer
             {
                 cache.CrosswalkLanes[cacheKey] = source;
                 if (candidateHasRoadReplacementTexture)
-                    Mod.Log.WarnFormat("Road material lane had no replacement mesh: ruleId={0}, source='{1}', prefabId={2}",
-                        ruleId, source.name, cacheKey);
+                    /* Mod.Log.WarnFormat("Road material lane had no replacement mesh: ruleId={0}, source='{1}', prefabId={2}",
+                        ruleId, source.name, cacheKey); */;
                 return source;
             }
 
@@ -2395,14 +2395,14 @@ namespace AutomaticTextureReplacer
                 cache.TransitionLanePrefabs[originalSourceEntity] = cloneEntity;
                 if (HasTiledTransitionLaneTexture(source))
                     cache.TiledTransitionLaneSources.Add(originalSourceEntity);
-                Mod.Log.InfoFormat("Road material lane prefab created: ruleId={0}, source='{1}', sourceEntity={2}, replacement='{3}', replacementEntity={4}, meshes={5}",
+                /* Mod.Log.InfoFormat("Road material lane prefab created: ruleId={0}, source='{1}', sourceEntity={2}, replacement='{3}', replacementEntity={4}, meshes={5}",
                     ruleId, source.name, originalSourceEntity, clone.name, cloneEntity,
-                    replacementMeshes.Count(mesh => mesh?.m_Mesh != null));
+                    replacementMeshes.Count(mesh => mesh?.m_Mesh != null)); */
             }
             else
             {
-                Mod.Log.WarnFormat("Road material lane prefab has no source entity mapping: ruleId={0}, source='{1}', replacement='{2}', replacementEntity={3}",
-                    ruleId, source.name, clone.name, cloneEntity);
+                /* Mod.Log.WarnFormat("Road material lane prefab has no source entity mapping: ruleId={0}, source='{1}', replacement='{2}', replacementEntity={3}",
+                    ruleId, source.name, clone.name, cloneEntity); */
             }
             m_RuntimePrefabsPendingUpdate = true;
             addedPrefab = true;
@@ -2418,11 +2418,11 @@ namespace AutomaticTextureReplacer
                 RenderPrefab mesh = lane.m_Meshes[index]?.m_Mesh;
                 if (mesh == null) continue;
                 GeometryAsset geometry = mesh.geometryAsset;
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "Road tiled-transition lane structure: lane='{0}', meshIndex={1}, renderPrefab='{2}', geometry='{3}', geometryId='{4}', surfaces=[{5}]",
                     lane.name, index, mesh.name, geometry?.name ?? "<none>",
                     geometry != null ? geometry.id.ToString() : "<none>",
-                    DescribeRoadPieceTextureSlots(mesh.surfaceAssets));
+                    DescribeRoadPieceTextureSlots(mesh.surfaceAssets)); */
             }
         }
 
@@ -3593,10 +3593,10 @@ namespace AutomaticTextureReplacer
             string textureProperties = template == null
                 ? "<no material>"
                 : string.Join(",", template.GetTexturePropertyNames().OrderBy(name => name, StringComparer.Ordinal));
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road material inventory: piece='{0}', surface='{1}', material='{2}', shader='{3}', textureProperties=[{4}], surfaceMaps=[{5}]",
                 piece?.name ?? "<none>", surface?.name ?? "<none>", template?.name ?? "<none>",
-                template?.shader != null ? template.shader.name : "<none>", textureProperties, maps);
+                template?.shader != null ? template.shader.name : "<none>", textureProperties, maps); */
         }
 
         private static void LogRoadMaterialClassification(RenderPrefab piece, SurfaceAsset surface,
@@ -3606,11 +3606,11 @@ namespace AutomaticTextureReplacer
             string key = (piece?.GetPrefabID().ToString() ?? "<no-piece>") + "|" +
                 (surface?.id.ToString() ?? surface?.name ?? "<no-surface>");
             if (!s_LoggedRoadMaterialClassifications.Add(key)) return;
-            Mod.Log.InfoFormat(
+            /* Mod.Log.InfoFormat(
                 "Road material classification: piece='{0}', surface='{1}', material='{2}', shader='{3}', regions=[{4}], result='{5}'",
                 piece?.name ?? "<none>", surface?.name ?? "<none>", template?.name ?? "<none>",
                 template?.shader != null ? template.shader.name : "<none>",
-                regions == null || regions.Count == 0 ? "" : string.Join(",", regions), reason);
+                regions == null || regions.Count == 0 ? "" : string.Join(",", regions), reason); */
         }
 
         private static bool HasRutDiagnosticMaps(SurfaceAsset surface)
@@ -3842,11 +3842,11 @@ namespace AutomaticTextureReplacer
                     floats, vectors, colors);
                 if (regionIds.Contains("ruts") || HasRutDiagnosticMaps(source))
                 {
-                    Mod.Log.InfoFormat(
+                    /* Mod.Log.InfoFormat(
                         "Road rut material replacement: ruleId={0}, source='{1}', regions=[{2}], changedMaps={3}, changedParameters={4}, cached={5}, texturePlan=[{6}]",
                         ruleId, source.name, string.Join(",", regionIds), changedMaps,
                         changedMaterialParameters, cachedMaterial != null,
-                        string.Join(",", textureCopyPlan.Select(copy => copy.RegionId + ":" + copy.Property)));
+                        string.Join(",", textureCopyPlan.Select(copy => copy.RegionId + ":" + copy.Property))); */
                 }
                 if (cachedMaterial != null)
                 {
@@ -3878,8 +3878,8 @@ namespace AutomaticTextureReplacer
                     string cloneMaps = clone.textures == null ? "<none>" :
                         string.Join(",", clone.textures.OrderBy(item => item.Key, StringComparer.Ordinal)
                             .Select(item => item.Key + "=" + (item.Value == null ? "<null>" : item.Value.name + "#" + item.Value.id)));
-                    Mod.Log.InfoFormat("Road rut material clone maps: source='{0}', clone='{1}', maps=[{2}]",
-                        source.name, clone.name, cloneMaps);
+                    /* Mod.Log.InfoFormat("Road rut material clone maps: source='{0}', clone='{1}', maps=[{2}]",
+                        source.name, clone.name, cloneMaps); */
                 }
                 cache.Materials[cacheKey] = clone;
                 LogRoadMaterialComparison(source, clone);
@@ -4861,8 +4861,8 @@ namespace AutomaticTextureReplacer
             if (!RoadTextureSourceRegistry.TryGet(ruleId, region, destinationProperty, out TextureAsset sourceAsset, out Texture sourceTexture))
             {
                 if (region == "ruts")
-                    Mod.Log.WarnFormat("Road rut replacement source texture was not captured: ruleId={0}, destination='{1}'",
-                        ruleId, destinationProperty);
+                    /* Mod.Log.WarnFormat("Road rut replacement source texture was not captured: ruleId={0}, destination='{1}'",
+                        ruleId, destinationProperty); */;
                 return null;
             }
             if (originalDestinationAsset == null) return null;
@@ -5052,10 +5052,10 @@ namespace AutomaticTextureReplacer
                 if (registered == null) throw new InvalidOperationException("Could not register the captured roadway texture");
                 cache.CapturedTextures[cacheKey] = registered;
                 if (region == "ruts")
-                    Mod.Log.InfoFormat("Road rut generated texture: destination='{0}', source='{1}', result='{2}', size={3}x{4}",
+                    /* Mod.Log.InfoFormat("Road rut generated texture: destination='{0}', source='{1}', result='{2}', size={3}x{4}",
                         destinationProperty, sourceTexture.name + "#" + sourceTexture.GetInstanceID(),
                         registered.name, copy == null ? destinationTexture.width : copy.width,
-                        copy == null ? destinationTexture.height : copy.height);
+                        copy == null ? destinationTexture.height : copy.height); */;
                 /* Mod.Log.InfoFormat("Road texture registered as tiled full-map replacement: ruleId='{0}', region='{1}', destination='{2}', sourceAsset='{3}', sourceTexture='{4}', size={5}x{6}, tiles={7}x{8}",
                     ruleId, region, destinationProperty, sourceAsset != null ? sourceAsset.name : "<material texture>",
                     sourceTexture.name, copy.width, copy.height, 0, 0) */;
