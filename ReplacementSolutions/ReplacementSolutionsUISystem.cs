@@ -1055,6 +1055,8 @@ namespace AutomaticTextureReplacer
                 if (rutsTexture == null)
                     TryFindStandaloneRoadTexture(prefab, "Dirt_WorldspaceBaseColor_", out rutsTexture);
                 standaloneDefiningTextures["ruts"] = rutsTexture ?? fallbackRutsTexture;
+                RoadReplacementSystem.ExportDiagnosticTexture(standaloneDefiningTextures["ruts"],
+                    "Ruts_Icon_Source_", "Ruts", "icon source", isSrgb: true);
             }
             if (regions.Any(region => region.Id == "tiled"))
             {
@@ -1126,10 +1128,10 @@ namespace AutomaticTextureReplacer
                         loadedTextures.TryGetValue(fallbackRoadAtlasTexture, out Texture2D curbAtlasTexture))
                         atlasPreviewSource = curbAtlasTexture;
                     string thumbnail = region.IsStandaloneMaterialRegion && !isTiledTransitionRegion
-                        ? CaptureTexturePreview(previewSource, 128)
+                        ? CaptureRoadTexturePreview(previewSource, 128, region.Id == "ruts" ? 520 : 0)
                         : atlasPreviewSource == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(atlasPreviewSource, region, 128);
                     string tooltipThumbnail = region.IsStandaloneMaterialRegion && !isTiledTransitionRegion
-                        ? CaptureTexturePreview(previewSource, 384)
+                        ? CaptureRoadTexturePreview(previewSource, 384, region.Id == "ruts" ? 520 : 0)
                         : atlasPreviewSource == null ? "Media/Placeholder.svg" : CaptureRoadRegionPreview(atlasPreviewSource, region, 384, cropToMaximumSquare: true);
                     /* Mod.Log.InfoFormat(
                         "Road catalog region preview: catalog='{0}', region='{1}', standalone={2}, previewSource='{3}', atlasSource='{4}', thumbnail='{5}', tooltip='{6}'",
@@ -1604,11 +1606,12 @@ namespace AutomaticTextureReplacer
             }
         }
 
-        private static string CaptureTexturePreview(Texture source, int size)
+        private static string CaptureRoadTexturePreview(Texture source, int size, int requestedCropSide)
         {
             if (source == null || source.width <= 0 || source.height <= 0 || size <= 0)
                 return "Media/Placeholder.svg";
             int cropSide = Math.Min(source.width, source.height);
+            if (requestedCropSide > 0) cropSide = Math.Min(cropSide, requestedCropSide);
             RenderTexture target = null;
             Texture2D readback = null;
             RenderTexture previous = RenderTexture.active;

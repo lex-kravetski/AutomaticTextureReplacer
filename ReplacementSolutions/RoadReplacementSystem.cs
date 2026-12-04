@@ -212,7 +212,7 @@ namespace AutomaticTextureReplacer
         private const float PedestrianPathScaleAdjustment = 1f / 2f;
         private const float GravelScaleAdjustment = 1f / 2f;
         private const float RoadRutScaleAdjustment = 5f / 3f;
-        private const int RoadTextureBakeVersion = 11;
+        private const int RoadTextureBakeVersion = 12;
 
         private sealed class DiagnosticBuildState
         {
@@ -4971,6 +4971,8 @@ namespace AutomaticTextureReplacer
                     coefficient *= PedestrianPathScaleAdjustment;
                 if (scaleType == RoadTextureScaleType.GravelWorldspace)
                     coefficient *= GravelScaleAdjustment;
+                if (string.Equals(region, "grass", StringComparison.Ordinal))
+                    coefficient *= 2f;
                 if (string.Equals(region, "ruts", StringComparison.Ordinal))
                     coefficient *= RoadRutScaleAdjustment;
                 float appliedUvScaleMultiplier = uvScaleMultiplier;
