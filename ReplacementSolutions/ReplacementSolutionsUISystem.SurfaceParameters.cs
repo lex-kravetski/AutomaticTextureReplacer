@@ -287,7 +287,7 @@ namespace AutomaticTextureReplacer
             m_ActiveSurfaceBaseColorCurrent = m_ActiveSurfaceBaseColorBefore;
             Color.RGBToHSV(m_ActiveSurfaceBaseColorCurrent, out float baseHue, out float baseSaturation, out float baseValue);
             m_SurfaceScaleSurfaceId.Update(surfaceId);
-            m_SurfaceScaleSurfaceName.Update(prefab.name ?? surfaceId);
+            m_SurfaceScaleSurfaceName.Update(GetMenuDisplayName(prefab) ?? surfaceId);
             m_SurfaceScaleEditorOrigin.Update(origin);
             m_SurfaceScaleHundredths.Update(Mathf.RoundToInt(m_ActiveSurfaceScaleCurrent * 100f));
             m_SurfaceEdgeFadePercent.Update(m_ActiveSurfaceEdgeFadeCurrent);

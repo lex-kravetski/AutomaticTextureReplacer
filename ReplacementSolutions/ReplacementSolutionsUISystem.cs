@@ -97,7 +97,6 @@ namespace AutomaticTextureReplacer
         private string m_LastRoadCatalog;
         private bool m_RoadCatalogBuildCompleted;
         private bool m_RoadCatalogBuildPending;
-        private bool m_DefaultRoadGrassNormalizationPending;
         private bool m_RoadStartupTexturePreGenerationScheduled;
         private readonly Dictionary<string, TextureAsset> m_RoadDefiningTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
         private Texture m_RoadAtlasDefiningTexture;
@@ -400,7 +399,6 @@ namespace AutomaticTextureReplacer
         {
             base.OnGamePreload(purpose, mode);
             m_RoadCatalogBuildPending = true;
-            m_DefaultRoadGrassNormalizationPending = true;
             m_ModSurfaceNormalFixCompleted = false;
             m_ModSurfaceNormalFixFramesToWait = 0;
         }
@@ -477,7 +475,6 @@ namespace AutomaticTextureReplacer
             if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0)
             {
                 TryBuildRoadCatalogAtPreload(prefabSystem);
-                TryNormalizeDefaultRoadGrassMaterials(prefabSystem);
                 if (prefabsReady && !m_SurfaceDefaultsCaptured)
                 {
                     CaptureSurfaceDefaults(prefabSystem);

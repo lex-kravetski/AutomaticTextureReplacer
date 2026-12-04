@@ -693,9 +693,12 @@ namespace AutomaticTextureReplacer
                     string id = prefab.GetPrefabID().ToString();
                     bool isCustomSurface = m_CustomSurfacesById.TryGetValue(id, out CustomSurfaceInfo customSurface);
                     bool isMod = !isCustomSurface && !prefab.isBuiltin && IsOwnedByMod(prefab);
-                    string name = isCustomSurface ? customSurface.DisplayName : prefab.name ?? id;
-                    bool isTransparentSurface = ReplacementRuleCatalog.IsTransparentSurface(name);
-                    if (IsExcludedSurfaceName(name) && !isTransparentSurface && !isCustomSurface)
+                    string prefabName = prefab.name ?? id;
+                    string name = isCustomSurface
+                        ? customSurface.DisplayName
+                        : GetMenuDisplayName(prefab) ?? prefabName;
+                    bool isTransparentSurface = ReplacementRuleCatalog.IsTransparentSurface(prefabName);
+                    if (IsExcludedSurfaceName(prefabName) && !isTransparentSurface && !isCustomSurface)
                     {
                         continue;
                     }
@@ -1237,7 +1240,7 @@ namespace AutomaticTextureReplacer
                     menuName.IndexOf("zone", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
-        private static string GetIndustryMenuDisplayName(PrefabBase prefab)
+        private static string GetMenuDisplayName(PrefabBase prefab)
         {
             if (prefab == null)
             {
@@ -1260,7 +1263,13 @@ namespace AutomaticTextureReplacer
                 displayName = prefab.name;
             }
 
-            return displayName.Replace("Placeholder", string.Empty).Trim();
+            return displayName.Trim();
+        }
+
+        private static string GetIndustryMenuDisplayName(PrefabBase prefab)
+        {
+            string displayName = GetMenuDisplayName(prefab);
+            return displayName?.Replace("Placeholder", string.Empty).Trim();
         }
 
         private static bool IsExcludedIndustryEntry(string name)
