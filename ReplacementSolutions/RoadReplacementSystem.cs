@@ -2928,6 +2928,16 @@ namespace AutomaticTextureReplacer
 
                 foreach (ComponentBase component in source.components ?? new List<ComponentBase>())
                 {
+                    if (clone is NetSectionPrefab && IsRoadBuilderLaneDiscoveryComponent(component.GetType()))
+                    {
+                        // Road Builder indexes every newly-created NetSectionPrefab
+                        // carrying either lane metadata component as custom content.
+                        // Replacement sections are implementation details, not new
+                        // Road Builder lanes; copying those markers makes its
+                        // validator report stale option combinations on our clones.
+                        continue;
+                    }
+
                     Stopwatch componentTimer = Stopwatch.StartNew();
                     ComponentBase componentClone = CloneRoadBuilderComponent(component);
                     componentClone.name = component.name;
@@ -2947,6 +2957,20 @@ namespace AutomaticTextureReplacer
                 if (uiIndex >= 0 && uiObject != null)
                     source.components.Insert(uiIndex, uiObject);
             }
+        }
+
+        private static bool IsRoadBuilderLaneDiscoveryComponent(Type componentType)
+        {
+            for (Type type = componentType; type != null && type != typeof(UnityEngine.Object); type = type.BaseType)
+            {
+                if (string.Equals(type.Name, "RoadBuilderLaneInfo", StringComparison.Ordinal) ||
+                    string.Equals(type.Name, "RoadBuilderLaneGroup", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static ComponentBase CloneRoadBuilderComponent(ComponentBase source)
