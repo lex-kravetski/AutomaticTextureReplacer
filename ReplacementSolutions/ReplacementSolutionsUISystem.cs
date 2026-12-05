@@ -1282,10 +1282,11 @@ namespace AutomaticTextureReplacer
                     foreach (SurfaceAsset surface in mesh?.surfaceAssets ?? Array.Empty<SurfaceAsset>())
                     {
                         if (surface == null) continue;
+                        bool keepRegisteredVTDataLoaded = false;
                         bool loaded = false;
                         try
                         {
-                            surface.LoadProperties(useVT: false);
+                            keepRegisteredVTDataLoaded = SurfaceAssetPropertyLifetime.LoadForRead(surface);
                             loaded = true;
                             if (surface.textures != null &&
                                 surface.textures.TryGetValue("_BaseColorMap", out TextureAsset color) &&
@@ -1304,7 +1305,7 @@ namespace AutomaticTextureReplacer
                         }
                         finally
                         {
-                            if (loaded) surface.Unload();
+                            SurfaceAssetPropertyLifetime.ReleaseAfterRead(surface, loaded, keepRegisteredVTDataLoaded);
                         }
                     }
                 }
@@ -1349,10 +1350,11 @@ namespace AutomaticTextureReplacer
                 foreach (SurfaceAsset surface in piece.surfaceAssets ?? Array.Empty<SurfaceAsset>())
                 {
                     if (surface == null) continue;
+                    bool keepRegisteredVTDataLoaded = false;
                     bool loaded = false;
                     try
                     {
-                        surface.LoadProperties(false);
+                        keepRegisteredVTDataLoaded = SurfaceAssetPropertyLifetime.LoadForRead(surface);
                         loaded = true;
                         if (surface.textures != null)
                         {
@@ -1366,7 +1368,7 @@ namespace AutomaticTextureReplacer
                     }
                     finally
                     {
-                        if (loaded) surface.Unload();
+                        SurfaceAssetPropertyLifetime.ReleaseAfterRead(surface, loaded, keepRegisteredVTDataLoaded);
                     }
                     if (definingTexture != null) return true;
                 }
@@ -1397,10 +1399,11 @@ namespace AutomaticTextureReplacer
                 foreach (SurfaceAsset surface in meshInfo?.m_Mesh?.surfaceAssets ?? Array.Empty<SurfaceAsset>())
                 {
                     if (surface == null) continue;
+                    bool keepRegisteredVTDataLoaded = false;
                     bool loaded = false;
                     try
                     {
-                        surface.LoadProperties(false);
+                        keepRegisteredVTDataLoaded = SurfaceAssetPropertyLifetime.LoadForRead(surface);
                         loaded = true;
                         if (surface.textures != null)
                         {
@@ -1414,7 +1417,7 @@ namespace AutomaticTextureReplacer
                     }
                     finally
                     {
-                        if (loaded) surface.Unload();
+                        SurfaceAssetPropertyLifetime.ReleaseAfterRead(surface, loaded, keepRegisteredVTDataLoaded);
                     }
                     if (definingTexture != null) return true;
                 }
@@ -1513,10 +1516,11 @@ namespace AutomaticTextureReplacer
             foreach (SurfaceAsset surface in surfaces ?? Array.Empty<SurfaceAsset>())
             {
                 if (surface == null) continue;
+                bool keepRegisteredVTDataLoaded = false;
                 bool loaded = false;
                 try
                 {
-                    surface.LoadProperties(false);
+                    keepRegisteredVTDataLoaded = SurfaceAssetPropertyLifetime.LoadForRead(surface);
                     loaded = true;
                     Material template = surface.GetTemplateMaterial();
                     bool namedBicycleSurface = RoadPrefabPurpose.IsBicyclePathSurfaceName(surface.name) ||
@@ -1544,7 +1548,7 @@ namespace AutomaticTextureReplacer
                 }
                 finally
                 {
-                    if (loaded) surface.Unload();
+                    SurfaceAssetPropertyLifetime.ReleaseAfterRead(surface, loaded, keepRegisteredVTDataLoaded);
                 }
             }
             return definingTexture != null;
@@ -1644,10 +1648,11 @@ namespace AutomaticTextureReplacer
                 foreach (SurfaceAsset surface in piece.surfaceAssets ?? Array.Empty<SurfaceAsset>())
                 {
                     if (surface == null) continue;
+                    bool keepRegisteredVTDataLoaded = false;
                     bool loaded = false;
                     try
                     {
-                        surface.LoadProperties(false);
+                        keepRegisteredVTDataLoaded = SurfaceAssetPropertyLifetime.LoadForRead(surface);
                         loaded = true;
                         if ((surface.textures ?? new Dictionary<string, TextureAsset>(StringComparer.Ordinal)).Values.Any(texture =>
                             texture != null && (texture.name.StartsWith(worldspacePrefix, StringComparison.Ordinal) ||
@@ -1655,7 +1660,7 @@ namespace AutomaticTextureReplacer
                     }
                     finally
                     {
-                        if (loaded) surface.Unload();
+                        SurfaceAssetPropertyLifetime.ReleaseAfterRead(surface, loaded, keepRegisteredVTDataLoaded);
                     }
                 }
             }
@@ -1686,10 +1691,11 @@ namespace AutomaticTextureReplacer
                 foreach (SurfaceAsset surface in piece.surfaceAssets)
                 {
                     if (surface == null) continue;
+                    bool keepRegisteredVTDataLoaded = false;
                     bool loaded = false;
                     try
                     {
-                        surface.LoadProperties(false);
+                        keepRegisteredVTDataLoaded = SurfaceAssetPropertyLifetime.LoadForRead(surface);
                         loaded = true;
                         Material template = surface.GetTemplateMaterial();
                         if (template != null && template.HasProperty("_BaseColorMap"))
@@ -1718,7 +1724,7 @@ namespace AutomaticTextureReplacer
                     }
                     finally
                     {
-                        if (loaded) surface.Unload();
+                        SurfaceAssetPropertyLifetime.ReleaseAfterRead(surface, loaded, keepRegisteredVTDataLoaded);
                     }
                 }
             }

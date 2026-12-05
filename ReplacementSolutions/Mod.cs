@@ -77,8 +77,6 @@ namespace AutomaticTextureReplacer
             // rendering consumes the batches.
             updateSystem.UpdateAfter<RoadTransitionCompositionLaneAfterSystem, LaneSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadTransitionCompositionLaneAfterSystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
-            updateSystem.UpdateAfter<RoadReplacementTraceSystem, BatchMeshSystem>(SystemUpdatePhase.PreCulling);
-            updateSystem.UpdateAfter<RoadReplacementTraceSystem, BatchInstanceSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementVisibilitySystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);
             updateSystem.UpdateBefore<NewBuildingSurfaceReplacementSystem, GenerateAreasSystem>(SystemUpdatePhase.Modification1);
