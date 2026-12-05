@@ -22,12 +22,11 @@ namespace AutomaticTextureReplacer
     /// </summary>
     public sealed class Mod : IMod
     {
-        public static ILog Log { get; } = LogManager.GetLogger("ReplacementSolutions").SetShowsErrorsInUI(false);
+        public static ILog Log { get; } = CreateSessionLogger();
         public static ReplacementSolutionsSettings Settings { get; private set; }
 
         public void OnLoad(UpdateSystem updateSystem)
         {
-            // ClearDiagnosticLog();
             /* Log.Info("=== Replacement Solutions session started ==="); */
             /* Log.InfoFormat("Replacement Solutions loaded assembly: location='{0}', version='{1}'", Assembly.GetExecutingAssembly().Location, Assembly.GetExecutingAssembly().GetName().Version); */
 
@@ -103,26 +102,10 @@ namespace AutomaticTextureReplacer
             return modAsset == null ? null : Path.GetDirectoryName(modAsset.GetMeta().path);
         }
 
-        private static void ClearDiagnosticLog()
+        private static ILog CreateSessionLogger()
         {
-            string logPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                "AppData",
-                "LocalLow",
-                "Colossal Order",
-                "Cities Skylines II",
-                "Logs",
-                "ReplacementSolutions.log");
-
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(logPath));
-                File.WriteAllText(logPath, string.Empty);
-            }
-            catch (Exception exception)
-            {
-                /* Log.Warn(exception, "Could not clear the mod diagnostic log at startup"); */
-            }
+            ILog logger = LogManager.GetLogger("ReplacementSolutions").SetShowsErrorsInUI(false);
+            return logger;
         }
 
         private static bool MigrateLegacySettingsFile()
@@ -152,7 +135,7 @@ namespace AutomaticTextureReplacer
                 /* Log.Info("Legacy settings copied to ReplacementSolutions.coc"); */
                 return true;
             }
-            catch (Exception exception)
+            catch (Exception /* exception */)
             {
                 /* Log.Warn(exception, "Could not migrate legacy mod settings"); */
                 return false;

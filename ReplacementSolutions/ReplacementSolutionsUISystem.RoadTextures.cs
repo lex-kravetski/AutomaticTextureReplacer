@@ -200,7 +200,7 @@ namespace AutomaticTextureReplacer
 
                 bool succeeded = state.Task.Status == TaskStatus.RanToCompletion;
                 if (state.Task.IsFaulted)
-                    /* Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key); */;
+                    /* Mod.Log.Error(state.Task.Exception, "Road texture source capture failed for rule " + entry.Key); */ { }
                 else if (succeeded)
                     {
                         /* Mod.Log.InfoFormat("Road texture source capture completed: ruleId='{0}'", entry.Key) */;
@@ -319,6 +319,15 @@ namespace AutomaticTextureReplacer
                     // Gravel intersections use the direct GravelLane material
                     // slots for their carriageway. Keep direct aliases in
                     // addition to the normal RoadEU world-space slots.
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", "_BaseColorMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", "_NormalMap");
+                    CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", "_MaskMap");
+                }
+                if (sourceRegionId == "bike" || sourceRegionId == "tram")
+                {
+                    // Bike Path Surface can be represented by either the
+                    // world-space slots or the ordinary surface slots,
+                    // depending on the road/lane prefab using it.
                     CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_BaseColorMap", "_BaseColorMap");
                     CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_NormalMap", "_NormalMap");
                     CaptureRoadSurfaceTexture(rule.id, region, replacementInfo, "_MaskMap", "_MaskMap");
@@ -455,7 +464,7 @@ namespace AutomaticTextureReplacer
             {
                 if (region.Id == "ruts")
                     /* Mod.Log.WarnFormat("Road rut source map missing: ruleId={0}, surface='{1}', sourceProperty='{2}', destinationProperty='{3}'",
-                        ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty); */;
+                        ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty); */ { }
                 /* if (sourceProperty == "_NormalMap")
                 {
                     Material prefabMaterial = replacement.RenderedArea.m_Material;
@@ -521,7 +530,7 @@ namespace AutomaticTextureReplacer
                     ruleId, replacement.Prefab?.name ?? "<none>", sourceProperty, destinationProperty,
                     asset == null ? "<none>" : asset.name + "#" + asset.id,
                     materialTexture == null ? "<none>" : materialTexture.name + "#" + materialTexture.GetInstanceID() +
-                        "(" + materialTexture.width + "x" + materialTexture.height + ")"); */;
+                        "(" + materialTexture.width + "x" + materialTexture.height + ")"); */ { }
             /* if (region.Id.StartsWith("tiled-transition-", StringComparison.Ordinal))
                 Mod.Log.InfoFormat("Road transition replacement input: ruleId={0}, region='{1}', surface='{2}', destination='{3}', asset='{4}', texture='{5}'",
                     ruleId, region.Id, replacement.Prefab.name, destinationProperty,

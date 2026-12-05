@@ -96,7 +96,7 @@ namespace AutomaticTextureReplacer
         private EntityQuery m_RoadPrefabQuery;
         private string m_LastRoadCatalog;
         private bool m_RoadCatalogBuildCompleted;
-        private bool m_RoadCatalogBuildPending;
+        private bool m_RoadCatalogBuildPending = true;
         private bool m_RoadStartupTexturePreGenerationScheduled;
         private readonly Dictionary<string, TextureAsset> m_RoadDefiningTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
         private Texture m_RoadAtlasDefiningTexture;
@@ -117,6 +117,8 @@ namespace AutomaticTextureReplacer
         private int m_ModSurfaceNormalFixFramesToWait;
         private int m_LastCatalogSurfacePrefabCount = -1;
         private int m_CatalogSurfacePrefabStableFrames;
+        private int m_LastCatalogRoadPrefabCount = -1;
+        private int m_CatalogRoadPrefabStableFrames;
         private Entity m_TransparentSurfaceEntity;
         private bool m_TransparentSurfaceInitializationAttempted;
         private AreaBatchSystem m_AreaBatchSystem;
@@ -395,14 +397,6 @@ namespace AutomaticTextureReplacer
             AddBinding(new TriggerBinding<string>("replacementsolutions", "saveSurfacePickerCollapsedGroups", SetSurfacePickerCollapsedGroups));
         }
 
-        protected override void OnGamePreload(Purpose purpose, GameMode mode)
-        {
-            base.OnGamePreload(purpose, mode);
-            m_RoadCatalogBuildPending = true;
-            m_ModSurfaceNormalFixCompleted = false;
-            m_ModSurfaceNormalFixFramesToWait = 0;
-        }
-
         protected override void OnUpdate()
         {
             base.OnUpdate();
@@ -413,8 +407,9 @@ namespace AutomaticTextureReplacer
             // textures are ready; only operations that touch live area batches wait for
             // the map to finish loading.
             GameManager gameManager = GameManager.instance;
+            bool gameLoading = gameManager != null && gameManager.isGameLoading;
             bool mapReady = gameManager != null &&
-                !gameManager.isGameLoading &&
+                !gameLoading &&
                 gameManager.shouldUpdateWorld &&
                 (string.Equals(gameManager.gameMode.ToString(), "Game", StringComparison.Ordinal) ||
                  string.Equals(gameManager.gameMode.ToString(), "Editor", StringComparison.Ordinal));
@@ -425,10 +420,39 @@ namespace AutomaticTextureReplacer
             {
                 m_LastCatalogSurfacePrefabCount = catalogSurfacePrefabCount;
                 m_CatalogSurfacePrefabStableFrames = 0;
+                if (m_ModSurfaceNormalFixCompleted && !m_SurfaceCatalogBuildStarted)
+                {
+                    // Before the catalog snapshot, a changed prefab count can
+                    // mean late mod surfaces arrived. Afterward, the catalog
+                    // may add our own transparent helper prefab; that must not
+                    // trigger a second normal-map scan.
+                    m_ModSurfaceNormalFixCompleted = false;
+                    m_ModSurfaceNormalFixFramesToWait = 0;
+                }
             }
             else if (prefabsReady)
             {
                 m_CatalogSurfacePrefabStableFrames++;
+            }
+
+            int catalogRoadPrefabCount = prefabSystem != null && !m_RoadPrefabQuery.IsEmptyIgnoreFilter
+                ? m_RoadPrefabQuery.CalculateEntityCount()
+                : 0;
+            if (catalogRoadPrefabCount != m_LastCatalogRoadPrefabCount)
+            {
+                m_LastCatalogRoadPrefabCount = catalogRoadPrefabCount;
+                m_CatalogRoadPrefabStableFrames = 0;
+                m_RoadCatalogBuildPending = true;
+                m_RoadCatalogBuildCompleted = false;
+            }
+            else if (catalogRoadPrefabCount > 0)
+            {
+                m_CatalogRoadPrefabStableFrames++;
+            }
+            if (!gameLoading && m_CatalogRoadPrefabStableFrames >= 120)
+            {
+                World.GetExistingSystemManaged<RoadReplacementSystem>()?
+                    .PrepareRoadBuilderSerializationWhenMenuReady();
             }
             if (!m_CustomTextureScanStarted)
             {
@@ -467,14 +491,15 @@ namespace AutomaticTextureReplacer
             {
                 m_ModSurfaceNormalFixFramesToWait--;
             }
-            if (prefabsReady && m_CatalogSurfacePrefabStableFrames >= 120)
+            if (!gameLoading && prefabsReady && m_CatalogSurfacePrefabStableFrames >= 120)
             {
                 TryFixIncorrectModSurfaceNormals(prefabSystem);
             }
 
             if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0)
             {
-                TryBuildRoadCatalogAtPreload(prefabSystem);
+                if (!gameLoading)
+                    TryBuildRoadCatalogWhenReady(prefabSystem);
                 if (prefabsReady && !m_SurfaceDefaultsCaptured)
                 {
                     CaptureSurfaceDefaults(prefabSystem);
@@ -488,12 +513,12 @@ namespace AutomaticTextureReplacer
 
             if (!m_SurfaceCatalogBuildStarted && prefabsReady && m_CustomTextureFiles != null)
             {
-                if (m_CustomTextureAssetDatabaseReady)
+                if (m_CustomTextureAssetDatabaseReady && !gameLoading)
                 {
                     RegisterCustomTextures(prefabSystem, maxPerFrame: 16);
                 }
 
-                bool gameStarted = gameManager != null && !gameManager.isGameLoading;
+                bool gameStarted = gameManager != null && !gameLoading;
                 bool catalogReady = mapReady || m_CatalogSurfacePrefabStableFrames >= 120;
                 if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0 &&
                     (m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabaseFailed) &&
@@ -586,9 +611,10 @@ namespace AutomaticTextureReplacer
             }
         }
 
-        private void TryBuildRoadCatalogAtPreload(PrefabSystem prefabSystem = null)
+        private void TryBuildRoadCatalogWhenReady(PrefabSystem prefabSystem = null)
         {
-            if (!m_RoadCatalogBuildPending || m_RoadCatalogBuildCompleted)
+            if (!m_RoadCatalogBuildPending || m_RoadCatalogBuildCompleted ||
+                m_CatalogRoadPrefabStableFrames < 120)
                 return;
 
             prefabSystem ??= World.GetExistingSystemManaged<PrefabSystem>();
@@ -854,6 +880,8 @@ namespace AutomaticTextureReplacer
             Entity fourLaneRoad = Entity.Null;
             Entity gravelRoad = Entity.Null;
             Entity railway = Entity.Null;
+            Entity tramTrack = Entity.Null;
+            Entity bicyclePath = Entity.Null;
             Entity pedestrianPath = Entity.Null;
             Entity pedestrianStreet = Entity.Null;
             NetGeometryPrefab pavementPathIconPrefab = null;
@@ -862,6 +890,7 @@ namespace AutomaticTextureReplacer
             TextureAsset defaultRoadAtlasTexture = null;
             TextureAsset defaultGravelTexture = null;
             TextureAsset defaultRutsTexture = null;
+            TextureAsset defaultBicyclePathTexture = null;
             TextureAsset defaultTiledTexture = null;
             TextureAsset defaultTiledTransitionAtlasTexture = null;
             TextureAsset defaultGrassTexture = null;
@@ -879,6 +908,19 @@ namespace AutomaticTextureReplacer
                         gravelRoad = entity;
                     else if (railway == Entity.Null && GeometryUsesRailway(prefab))
                         railway = entity;
+                    // Prefer the ordinary Tram Track menu prefab for the icon;
+                    // one-way and double-track variants may also match.
+                    if (GeometryUsesTramTrack(prefab) &&
+                        (tramTrack == Entity.Null ||
+                         string.Equals(prefab.name, "Tram Track", StringComparison.OrdinalIgnoreCase)))
+                        tramTrack = entity;
+                    // Prefer the ordinary two-way menu prefab for the icon;
+                    // one-way bicycle paths may also match the name test.
+                    if (GeometryUsesBicyclePath(prefab) &&
+                        (bicyclePath == Entity.Null ||
+                         string.Equals(prefab.name, "TwoWayBikePath", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(prefab.name, "Bicycle Path", StringComparison.OrdinalIgnoreCase)))
+                        bicyclePath = entity;
                     // Prefer the exact vanilla menu prefab. Other tiled pedestrian
                     // variants, including one-way roads, may also match the texture test.
                     if (GeometryUsesPedestrianStreet(prefab) &&
@@ -921,6 +963,9 @@ namespace AutomaticTextureReplacer
                 TryFindTiledTransitionAtlasTexture(defaultPedestrianStreetPrefab,
                     out defaultTiledTransitionAtlasTexture);
             }
+            if (bicyclePath != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(bicyclePath,
+                out NetGeometryPrefab bicyclePathPrefab))
+                TryFindBicyclePathTexture(bicyclePathPrefab, out defaultBicyclePathTexture);
 
             var entries = new List<Dictionary<string, string>>();
             if (smallRoad != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(smallRoad, out NetGeometryPrefab smallRoadPrefab))
@@ -959,11 +1004,19 @@ namespace AutomaticTextureReplacer
                     fallbackRutsTexture: defaultRutsTexture,
                     fallbackTiledTexture: defaultTiledTexture,
                     fallbackGrassTexture: defaultGrassTexture,
+                    fallbackBicyclePathTexture: defaultBicyclePathTexture,
                     fallbackRoadAtlasTexture: defaultRoadAtlasTexture));
             }
             if (railway != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(railway, out NetGeometryPrefab railwayPrefab))
                 entries.Add(BuildRoadCatalogEntry(railwayPrefab, RoadAtlasRegions.RailwayCatalogId,
                     "Railway", RoadAtlasRegions.Railway));
+            if (tramTrack != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(tramTrack, out NetGeometryPrefab tramTrackPrefab))
+                entries.Add(BuildRoadCatalogEntry(tramTrackPrefab, RoadAtlasRegions.TramTrackCatalogId,
+                    "Tram Tracks", RoadAtlasRegions.TramTrack));
+            if (bicyclePath != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(bicyclePath, out NetGeometryPrefab bicyclePathCatalogPrefab))
+                entries.Add(BuildRoadCatalogEntry(bicyclePathCatalogPrefab, RoadAtlasRegions.BicyclePathCatalogId,
+                    "Bicycle Path", RoadAtlasRegions.BicyclePath,
+                    fallbackBicyclePathTexture: defaultBicyclePathTexture));
             if (pedestrianPath != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(pedestrianPath, out NetGeometryPrefab pedestrianPathPrefab))
             {
                 TextureAsset fallbackTiled = null;
@@ -974,6 +1027,7 @@ namespace AutomaticTextureReplacer
                     iconPrefab: pavementPathIconPrefab,
                     fallbackGravelTexture: defaultGravelTexture, fallbackTiledTexture: fallbackTiled,
                     fallbackGrassTexture: defaultGrassTexture,
+                    fallbackBicyclePathTexture: defaultBicyclePathTexture,
                     fallbackRoadAtlasTexture: defaultRoadAtlasTexture));
             }
             if (pedestrianStreet != Entity.Null && prefabSystem.TryGetPrefab<NetGeometryPrefab>(pedestrianStreet, out NetGeometryPrefab pedestrianStreetPrefab))
@@ -993,7 +1047,8 @@ namespace AutomaticTextureReplacer
             TextureAsset fallbackGravelTexture = null, TextureAsset fallbackRutsTexture = null,
             TextureAsset fallbackTiledTexture = null,
             TextureAsset fallbackGrassTexture = null, TextureAsset fallbackRoadAtlasTexture = null,
-            TextureAsset fallbackTiledTransitionAtlasTexture = null)
+            TextureAsset fallbackTiledTransitionAtlasTexture = null,
+            TextureAsset fallbackBicyclePathTexture = null)
         {
             NetGeometryPrefab visualPrefab = iconPrefab ?? prefab;
             string icon = GetAssetIcon(visualPrefab);
@@ -1029,10 +1084,19 @@ namespace AutomaticTextureReplacer
             }
             else
             {
-                string prefix = "TrainGravelWorldspace_BaseColor_";
-                TryFindStandaloneRoadTexture(prefab, prefix, out definingTexture);
-                if (definingTexture == null && catalogId == RoadAtlasRegions.RailwayCatalogId)
-                    TryFindStandaloneRoadTexture(prefab, "Ballast_Tracks_BaseColor_", out definingTexture);
+                if (catalogId == RoadAtlasRegions.TramTrackCatalogId)
+                {
+                    TryFindStandaloneRoadTexture(prefab, "Asphalt_WorldspaceBaseColor_", out definingTexture);
+                }
+                else if (catalogId == RoadAtlasRegions.BicyclePathCatalogId)
+                    TryFindBicyclePathTexture(prefab, out definingTexture);
+                else
+                {
+                    string prefix = "TrainGravelWorldspace_BaseColor_";
+                    TryFindStandaloneRoadTexture(prefab, prefix, out definingTexture);
+                    if (definingTexture == null && catalogId == RoadAtlasRegions.RailwayCatalogId)
+                        TryFindStandaloneRoadTexture(prefab, "Ballast_Tracks_BaseColor_", out definingTexture);
+                }
             }
 
             var standaloneDefiningTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal)
@@ -1052,8 +1116,6 @@ namespace AutomaticTextureReplacer
                 if (rutsTexture == null)
                     TryFindStandaloneRoadTexture(prefab, "Dirt_WorldspaceBaseColor_", out rutsTexture);
                 standaloneDefiningTextures["ruts"] = rutsTexture ?? fallbackRutsTexture;
-                RoadReplacementSystem.ExportDiagnosticTexture(standaloneDefiningTextures["ruts"],
-                    "Ruts_Icon_Source_", "Ruts", "icon source", isSrgb: true);
             }
             if (regions.Any(region => region.Id == "tiled"))
             {
@@ -1067,6 +1129,13 @@ namespace AutomaticTextureReplacer
             }
             if (catalogId == RoadAtlasRegions.RailwayCatalogId)
                 standaloneDefiningTextures["rail"] = definingTexture;
+            if (catalogId == RoadAtlasRegions.TramTrackCatalogId)
+                standaloneDefiningTextures["tram"] = definingTexture;
+            if (regions.Any(region => region.Id == "bike"))
+            {
+                TryFindBicyclePathTexture(prefab, out TextureAsset bicycleTexture);
+                standaloneDefiningTextures["bike"] = bicycleTexture ?? fallbackBicyclePathTexture;
+            }
 
             var areaEntries = new List<Dictionary<string, string>>();
             var loadedTextures = new Dictionary<TextureAsset, Texture2D>();
@@ -1373,6 +1442,114 @@ namespace AutomaticTextureReplacer
             return definingTexture != null;
         }
 
+        private bool TryFindBicyclePathTexture(NetGeometryPrefab geometry, out TextureAsset definingTexture)
+        {
+            definingTexture = null;
+            var visitedSections = new HashSet<NetSectionPrefab>();
+            var visitedPieces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var visitedLanes = new HashSet<NetLaneGeometryPrefab>();
+            foreach (NetSectionInfo sectionInfo in geometry?.m_Sections ?? Array.Empty<NetSectionInfo>())
+                if (sectionInfo?.m_Section != null && TryFindBicyclePathTexture(
+                    sectionInfo.m_Section, visitedSections, visitedPieces, visitedLanes, ref definingTexture))
+                    return true;
+            return definingTexture != null;
+        }
+
+        private bool TryFindBicyclePathTexture(NetSectionPrefab section,
+            HashSet<NetSectionPrefab> visitedSections, HashSet<string> visitedPieces,
+            HashSet<NetLaneGeometryPrefab> visitedLanes, ref TextureAsset definingTexture)
+        {
+            if (section == null || !visitedSections.Add(section)) return false;
+            foreach (NetSubSectionInfo subSection in section.m_SubSections ?? Array.Empty<NetSubSectionInfo>())
+                if (subSection?.m_Section != null && TryFindBicyclePathTexture(
+                    subSection.m_Section, visitedSections, visitedPieces, visitedLanes, ref definingTexture))
+                    return true;
+
+            foreach (NetPieceInfo pieceInfo in section.m_Pieces ?? Array.Empty<NetPieceInfo>())
+            {
+                NetPiecePrefab piece = pieceInfo?.m_Piece;
+                if (piece == null || !visitedPieces.Add(piece.GetPrefabID().ToString())) continue;
+                if (TryFindBicyclePathTexture(piece.surfaceAssets, ref definingTexture)) return true;
+                if (piece.TryGet<NetPieceLanes>(out NetPieceLanes pieceLanes))
+                    foreach (NetLaneInfo laneInfo in pieceLanes.m_Lanes ?? Array.Empty<NetLaneInfo>())
+                        if (laneInfo?.m_Lane is NetLaneGeometryPrefab lane && TryFindBicyclePathTexture(
+                            lane, visitedLanes, ref definingTexture)) return true;
+                if (piece.TryGet<NetPieceCrosswalk>(out NetPieceCrosswalk crosswalk) &&
+                    crosswalk.m_Lane is NetLaneGeometryPrefab crosswalkLane && TryFindBicyclePathTexture(
+                        crosswalkLane, visitedLanes, ref definingTexture)) return true;
+            }
+            return definingTexture != null;
+        }
+
+        private bool TryFindBicyclePathTexture(NetLaneGeometryPrefab lane,
+            HashSet<NetLaneGeometryPrefab> visitedLanes, ref TextureAsset definingTexture)
+        {
+            if (lane == null || !visitedLanes.Add(lane)) return false;
+            foreach (NetLaneMeshInfo meshInfo in lane.m_Meshes ?? Array.Empty<NetLaneMeshInfo>())
+                if (TryFindBicyclePathTexture(meshInfo?.m_Mesh?.surfaceAssets, ref definingTexture)) return true;
+
+            if (lane.TryGet<AuxiliaryLanes>(out AuxiliaryLanes auxiliary))
+                foreach (AuxiliaryLaneInfo info in auxiliary.m_AuxiliaryLanes ?? Array.Empty<AuxiliaryLaneInfo>())
+                    if (info?.m_Lane is NetLaneGeometryPrefab child && TryFindBicyclePathTexture(
+                        child, visitedLanes, ref definingTexture)) return true;
+            if (lane.TryGet<SecondaryLane>(out SecondaryLane secondary))
+            {
+                foreach (SecondaryLaneInfo info in secondary.m_LeftLanes ?? Array.Empty<SecondaryLaneInfo>())
+                    if (info?.m_Lane is NetLaneGeometryPrefab child && TryFindBicyclePathTexture(
+                        child, visitedLanes, ref definingTexture)) return true;
+                foreach (SecondaryLaneInfo info in secondary.m_RightLanes ?? Array.Empty<SecondaryLaneInfo>())
+                    if (info?.m_Lane is NetLaneGeometryPrefab child && TryFindBicyclePathTexture(
+                        child, visitedLanes, ref definingTexture)) return true;
+                foreach (SecondaryLaneInfo2 info in secondary.m_CrossingLanes ?? Array.Empty<SecondaryLaneInfo2>())
+                    if (info?.m_Lane is NetLaneGeometryPrefab child && TryFindBicyclePathTexture(
+                        child, visitedLanes, ref definingTexture)) return true;
+            }
+            return definingTexture != null;
+        }
+
+        private static bool TryFindBicyclePathTexture(IEnumerable<SurfaceAsset> surfaces,
+            ref TextureAsset definingTexture)
+        {
+            foreach (SurfaceAsset surface in surfaces ?? Array.Empty<SurfaceAsset>())
+            {
+                if (surface == null) continue;
+                bool loaded = false;
+                try
+                {
+                    surface.LoadProperties(false);
+                    loaded = true;
+                    Material template = surface.GetTemplateMaterial();
+                    bool namedBicycleSurface = RoadPrefabPurpose.IsBicyclePathSurfaceName(surface.name) ||
+                        RoadPrefabPurpose.IsBicyclePathSurfaceName(template?.name);
+                    bool hasBicycleColor = (surface.textures ?? new Dictionary<string, TextureAsset>())
+                        .Values.Any(texture => texture != null &&
+                            (RoadAtlasRegions.BicyclePathColorTexturePrefixes.Any(prefix =>
+                                texture.name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+                             RoadPrefabPurpose.IsBicyclePathTextureName(texture.name, "basecolor") ||
+                             RoadPrefabPurpose.IsBicyclePathTextureName(texture.name, "albedo")));
+                    if (!namedBicycleSurface && !hasBicycleColor) continue;
+                    if (surface.textures != null &&
+                        surface.textures.TryGetValue("_BaseColorMap", out TextureAsset bikeBaseColor) &&
+                        bikeBaseColor != null && bikeBaseColor.name.StartsWith("BikeConcrete_BaseColor", StringComparison.OrdinalIgnoreCase))
+                        definingTexture = bikeBaseColor;
+                    else if (surface.textures != null &&
+                        surface.textures.TryGetValue("_WorldspaceAlbedo", out TextureAsset worldspace) &&
+                        worldspace != null)
+                        definingTexture = worldspace;
+                    else if (surface.textures != null &&
+                        surface.textures.TryGetValue("_BaseColorMap", out TextureAsset baseColor) &&
+                        baseColor != null)
+                        definingTexture = baseColor;
+                    if (definingTexture != null) return true;
+                }
+                finally
+                {
+                    if (loaded) surface.Unload();
+                }
+            }
+            return definingTexture != null;
+        }
+
         private bool GeometryUsesRoadGravel(NetGeometryPrefab geometry)
         {
             string name = geometry?.name ?? string.Empty;
@@ -1384,16 +1561,30 @@ namespace AutomaticTextureReplacer
 
         private bool GeometryUsesRailway(NetGeometryPrefab geometry)
         {
-            return GeometryUsesStandaloneRoadTexture(geometry, "TrainGravelWorldspace_BaseColor_", "TrainSubwayTrack_BaseColor_") ||
-                GeometryUsesStandaloneRoadTexture(geometry, "Ballast_Tracks_BaseColor_", "TrainSubwayTrack_BaseColor_");
+            return !RoadPrefabPurpose.IsTramTrack(geometry) &&
+                (GeometryUsesStandaloneRoadTexture(geometry, "TrainGravelWorldspace_BaseColor_", "TrainSubwayTrack_BaseColor_") ||
+                 GeometryUsesStandaloneRoadTexture(geometry, "Ballast_Tracks_BaseColor_", "TrainSubwayTrack_BaseColor_"));
+        }
+
+        private bool GeometryUsesTramTrack(NetGeometryPrefab geometry)
+        {
+            return RoadPrefabPurpose.IsTramTrack(geometry) ||
+                RoadAtlasRegions.TramTrackColorTexturePrefixes.Any(prefix =>
+                    GeometryUsesStandaloneRoadTexture(geometry, prefix, prefix));
+        }
+
+        private bool GeometryUsesBicyclePath(NetGeometryPrefab geometry)
+        {
+            return RoadPrefabPurpose.IsBicyclePath(geometry);
         }
 
         private bool GeometryUsesPedestrianPath(NetGeometryPrefab geometry)
         {
-            return RoadPrefabPurpose.IsPathway(geometry) ||
+            return !RoadPrefabPurpose.IsBicyclePath(geometry) &&
+                (RoadPrefabPurpose.IsPathway(geometry) ||
                 ((GeometryUsesStandaloneRoadTexture(geometry, "PathwayPavementWorldspace_BaseColor_", "PathwayPavement3_BaseColor_") ||
                   GeometryUsesStandaloneRoadTexture(geometry, "PathwayTilesWorldspace_BaseColor_", "PathwayTilesWorldspace_BaseColor_") ) &&
-                    !GeometryUsesRoadEu(geometry));
+                    !GeometryUsesRoadEu(geometry)));
         }
 
         private bool GeometryUsesPedestrianStreet(NetGeometryPrefab geometry)
@@ -1412,7 +1603,8 @@ namespace AutomaticTextureReplacer
 
         private bool GeometryUsesRoadEu(NetGeometryPrefab geometry)
         {
-            if (IsNamedPedestrianStreet(geometry) || RoadPrefabPurpose.IsPathway(geometry) ||
+            if (IsNamedPedestrianStreet(geometry) || RoadPrefabPurpose.IsBicyclePath(geometry) ||
+                RoadPrefabPurpose.IsPathway(geometry) ||
                 RoadPrefabPurpose.IsTiled(geometry)) return false;
             if (geometry is RoadPrefab) return true;
             return GeometryUsesStandaloneRoadTexture(geometry, "RoadEUWorldspace_BaseColor_", RoadAtlasRegions.RoadEuBaseColorPrefix);
@@ -1586,7 +1778,7 @@ namespace AutomaticTextureReplacer
                 readback.Apply(false, false);
                 return "data:image/png;base64," + Convert.ToBase64String(readback.EncodeToPNG());
             }
-            catch (Exception exception)
+            catch (Exception /* exception */)
             {
                 /* Mod.Log.WarnFormat(
                     "Could not crop a road atlas region preview: region='{0}', source='{1}', sourceSize={2}x{3}, regionRect={4},{5} {6}x{7}, error='{8}'",

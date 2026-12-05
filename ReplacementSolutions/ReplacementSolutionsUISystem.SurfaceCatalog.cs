@@ -838,20 +838,6 @@ namespace AutomaticTextureReplacer
                     return false;
                 }
 
-                if (isFrenchInspired09Diagnostic)
-                {
-                    if (sourceTexture is Texture2D originalTexture)
-                    {
-                        ExportSurfaceNormalDiagnostic(originalTexture, prefab.name, prefabId, "OriginalBuiltin");
-                    }
-                    else
-                    {
-                        /* Mod.Log.WarnFormat(
-                            "French Inspired 09 Surface original normal map cannot be exported: texture='{0}', type='{1}'",
-                            sourceTexture.name, sourceTexture.GetType().FullName); */;
-                    }
-                }
-
                 if (!SurfaceTextureGpu.HasIncorrectNormalAtCenter(sourceTexture, out _))
                 {
                     return false;
@@ -860,8 +846,6 @@ namespace AutomaticTextureReplacer
                 Texture2D transformedTexture = SurfaceTextureGpu.TransformIncorrectNormal(sourceTexture);
                 if (transformedTexture == null)
                     return false;
-
-                /* ExportSurfaceNormalDiagnostic(sourceTexture as Texture2D, prefab.name, prefabId, "Original"); */
 
                 // Keep the original TextureAsset and its GUID. Every prefab and
                 // material that already refers to this map must see the fixed
@@ -874,8 +858,6 @@ namespace AutomaticTextureReplacer
                     sourceAsset.SetData(transformedTexture);
                     renderedArea.m_NormalMap = sourceAsset;
                 }
-
-                /* ExportSurfaceNormalDiagnostic(transformedTexture, prefab.name, prefabId, "Fixed"); */
 
                 if (prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty))
                 {
@@ -890,7 +872,7 @@ namespace AutomaticTextureReplacer
                 fixedSurfaceName = prefab.name + " [" + prefabId + "]";
                 return true;
             }
-            catch (Exception exception)
+            catch (Exception /* exception */)
             {
                 /* Mod.Log.Error(exception,
                     "Could not replace an incorrect mod surface normal map in prefab '" + prefab.name + "'"); */;
@@ -900,42 +882,6 @@ namespace AutomaticTextureReplacer
             {
                 if (loadedSourceAsset)
                     sourceAsset.Unload();
-            }
-        }
-
-        private static void ExportSurfaceNormalDiagnostic(Texture2D texture, string prefabName, string prefabId,
-            string kind)
-        {
-            if (texture == null)
-            {
-                return;
-            }
-
-            string safeName = SanitizePrefabName(prefabName);
-            string fileName = "SurfaceNormal" + kind + "_" + safeName + "_" +
-                GetStableCustomSurfaceHash(prefabId) + ".png";
-            string directory = Path.Combine(GetModsDataRoot(), "Replacement Solutions", "textures");
-            string path = Path.Combine(directory, fileName);
-            try
-            {
-                Directory.CreateDirectory(directory);
-                File.WriteAllBytes(path, ImageConversion.EncodeToPNG(texture));
-                /* Mod.Log.InfoFormat(
-                    "{0} surface normal diagnostic texture saved: surface='{1}', size={2}x{3}, path='{4}'",
-                    kind,
-                    prefabName,
-                    texture.width,
-                    texture.height,
-                    path); */;
-            }
-            catch (Exception exception)
-            {
-                /* Mod.Log.WarnFormat(
-                    "Could not save {0} surface normal diagnostic texture: surface='{1}', path='{2}', error='{3}'",
-                    kind,
-                    prefabName,
-                    path,
-                    exception.Message); */;
             }
         }
 

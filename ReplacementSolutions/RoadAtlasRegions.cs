@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Colossal.IO.AssetDatabase;
+using Game.Net;
 using Game.Prefabs;
 using UnityEngine;
 
@@ -100,6 +101,8 @@ namespace AutomaticTextureReplacer
         public const int TiledRoadTransitionAtlasWidth = 512;
         public const string RoadEuCatalogId = "RoadAreaSet:RoadEU";
         public const string RailwayCatalogId = "RoadAreaSet:Railway";
+        public const string TramTrackCatalogId = "RoadAreaSet:TramTrack";
+        public const string BicyclePathCatalogId = "RoadAreaSet:BicyclePath";
         public const string PedestrianPathCatalogId = "RoadAreaSet:PedestrianPath";
         public const string PedestrianStreetCatalogId = "RoadAreaSet:PedestrianStreet";
         public const string RoadEuBaseColorPrefix = "RoadEU_BaseColor_";
@@ -154,6 +157,95 @@ namespace AutomaticTextureReplacer
             new RoadAtlasRegion("rail", "Railway", 0, 0, 1, 1,
                 colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
                 maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        public static readonly IReadOnlyList<RoadAtlasRegion> TramTrack = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("tram", "Tram Tracks", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        public static readonly IReadOnlyList<RoadAtlasRegion> BicyclePath = new List<RoadAtlasRegion>
+        {
+            new RoadAtlasRegion("bike", "Bicycle Path", 0, 0, 1, 1,
+                colorTextureProperty: "_WorldspaceAlbedo", normalTextureProperty: "_WorldspaceNormalMap",
+                maskTextureProperty: "_WorldspaceMaskMap", isStandaloneMaterialRegion: true),
+        };
+
+        // Current game builds identify the bicycle surface by its material
+        // name, but retain the known map-prefix variants for direct asset
+        // lookup when the material metadata is not available.
+        public static readonly IReadOnlyList<string> BicyclePathColorTexturePrefixes = new[]
+        {
+            "BikeConcrete_WorldspaceBaseColor_",
+            "BikeConcrete_BaseColor",
+            "BikePathWorldspace_BaseColor_",
+            "BikePathWorldspaceBaseColor_",
+            "BikePath_BaseColor_",
+            "BikeLaneWorldspace_BaseColor_",
+            "BikeLaneWorldspaceBaseColor_",
+            "BikeLane_BaseColor_",
+            "BicyclePathWorldspace_BaseColor_",
+            "BicyclePathWorldspaceBaseColor_",
+            "BicyclePath_BaseColor_",
+            "BicycleLaneWorldspace_BaseColor_",
+            "BicycleLaneWorldspaceBaseColor_",
+            "BicycleLane_BaseColor_",
+        };
+
+        public static readonly IReadOnlyList<string> BicyclePathNormalTexturePrefixes = new[]
+        {
+            "BikeConcrete_WorldspaceNormal_",
+            "BikeConcrete_Normal",
+            "BikePathWorldspace_Normal_",
+            "BikePathWorldspaceNormal_",
+            "BikePath_Normal_",
+            "BikeLaneWorldspace_Normal_",
+            "BikeLaneWorldspaceNormal_",
+            "BikeLane_Normal_",
+            "BicyclePathWorldspace_Normal_",
+            "BicyclePathWorldspaceNormal_",
+            "BicyclePath_Normal_",
+            "BicycleLaneWorldspace_Normal_",
+            "BicycleLaneWorldspaceNormal_",
+            "BicycleLane_Normal_",
+        };
+
+        // Known tram-track map prefixes. The generic name checks in the
+        // replacement system cover current asset variants as well.
+        public static readonly IReadOnlyList<string> TramTrackColorTexturePrefixes = new[]
+        {
+            "TramTrackWorldspace_BaseColor_",
+            "TramTrackWorldspaceBaseColor_",
+            "TramTrack_WorldspaceBaseColor_",
+            "TramTrack_BaseColor_",
+            "TramTracksWorldspace_BaseColor_",
+            "TramTracks_BaseColor_",
+            "TramRailWorldspace_BaseColor_",
+            "TramRailWorldspaceBaseColor_",
+            "TramRail_BaseColor_",
+            "TramWorldspace_BaseColor_",
+            "TramwayWorldspace_BaseColor_",
+            "TramRoadWorldspaceBaseColor_",
+            "TramRoad_BaseColor_",
+        };
+
+        public static readonly IReadOnlyList<string> TramTrackNormalTexturePrefixes = new[]
+        {
+            "TramTrackWorldspace_Normal_",
+            "TramTrackWorldspaceNormal_",
+            "TramTrack_WorldspaceNormal_",
+            "TramTrack_Normal_",
+            "TramTracksWorldspace_Normal_",
+            "TramTracks_Normal_",
+            "TramRailWorldspace_Normal_",
+            "TramRailWorldspaceNormal_",
+            "TramRail_Normal_",
+            "TramWorldspace_Normal_",
+            "TramwayWorldspace_Normal_",
+            "TramRoadWorldspaceNormal_",
+            "TramRoad_Normal_",
         };
 
         // Pedestrian paths use the PathwayPavement/Tallinn material and can
@@ -220,6 +312,7 @@ namespace AutomaticTextureReplacer
         {
             TallinnSurface[0],
             RoadEu.First(region => region.Id == "gravel"),
+            BicyclePath[0],
             TiledRoad[0],
             RoadEu.First(region => region.Id == "roadway"),
             RoadEu.First(region => region.Id == "inner-curb"),
@@ -229,13 +322,15 @@ namespace AutomaticTextureReplacer
         // road. TiledRoad and TiledMedian are included as pedestrian-street
         // surfaces.
         public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianStreetRegions =
-            SelectableRoadRegions().Where(region => region.Id != "gravel" && region.Id != "ruts")
+            SelectableRoadRegions().Where(region => region.Id != "gravel" && region.Id != "ruts" && region.Id != "bike")
                 .Concat(TiledMedian).Concat(TiledTransitionAtlas).ToList();
 
         public static IEnumerable<RoadAtlasRegion> RegionsForCatalog(string catalogId)
         {
             if (catalogId == RoadEuCatalogId) return SelectableRoadRegions();
             if (catalogId == RailwayCatalogId) return Railway;
+            if (catalogId == TramTrackCatalogId) return TramTrack;
+            if (catalogId == BicyclePathCatalogId) return BicyclePath;
             if (catalogId == PedestrianPathCatalogId) return PedestrianPathRegions;
             if (catalogId == PedestrianStreetCatalogId) return PedestrianStreetRegions;
             return Enumerable.Empty<RoadAtlasRegion>();
@@ -243,7 +338,7 @@ namespace AutomaticTextureReplacer
 
         public static RoadAtlasRegion FindRegion(string id)
         {
-            return RoadEu.Concat(Railway).Concat(TallinnSurface).Concat(TiledRoad)
+            return RoadEu.Concat(Railway).Concat(TramTrack).Concat(BicyclePath).Concat(TallinnSurface).Concat(TiledRoad)
                 .Concat(TiledMedian).Concat(TiledTransitionAtlas)
                 .FirstOrDefault(region => string.Equals(region.Id, id, StringComparison.Ordinal));
         }
@@ -255,7 +350,7 @@ namespace AutomaticTextureReplacer
 
         public static IEnumerable<RoadAtlasRegion> SelectableRoadRegions()
         {
-            string[] order = { "roadway", "tiled", "sidewalk", "grass", "inner-curb", "median", "gravel", "ruts" };
+            string[] order = { "roadway", "tiled", "sidewalk", "grass", "bike", "inner-curb", "median", "gravel", "ruts" };
             foreach (string id in order)
             {
                 RoadAtlasRegion region = FindRegion(id);
@@ -291,6 +386,51 @@ namespace AutomaticTextureReplacer
         public static bool IsTiled(NetGeometryPrefab geometry)
         {
             return HasCategory(geometry, Tiled);
+        }
+
+        public static bool IsTramTrack(NetGeometryPrefab geometry)
+        {
+            return IsTramTrackName(geometry?.name);
+        }
+
+        public static bool IsTramTrackName(string name)
+        {
+            return !string.IsNullOrWhiteSpace(name) &&
+                name.IndexOf("tram", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                name.IndexOf("track", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static bool IsBicyclePath(NetGeometryPrefab geometry)
+        {
+            string normalized = NormalizeName(geometry?.name);
+            return normalized == "onewaybikepath" || normalized == "twowaybikepath" ||
+                (normalized.IndexOf("bicyclepath", StringComparison.Ordinal) >= 0 &&
+                 normalized.IndexOf("pedestrian", StringComparison.Ordinal) < 0);
+        }
+
+        public static bool IsBicyclePathSurfaceName(string name)
+        {
+            string normalized = NormalizeName(name);
+            return normalized.IndexOf("bikepath", StringComparison.Ordinal) >= 0 ||
+                normalized.IndexOf("bikelane", StringComparison.Ordinal) >= 0 ||
+                normalized.IndexOf("bicyclepath", StringComparison.Ordinal) >= 0 ||
+                normalized.IndexOf("bicyclelane", StringComparison.Ordinal) >= 0;
+        }
+
+        public static bool IsBicyclePathTextureName(string name, string mapPart)
+        {
+            string normalized = NormalizeName(name);
+            return (normalized.IndexOf("bikepath", StringComparison.Ordinal) >= 0 ||
+                    normalized.IndexOf("bikelane", StringComparison.Ordinal) >= 0 ||
+                    normalized.IndexOf("bicyclepath", StringComparison.Ordinal) >= 0 ||
+                    normalized.IndexOf("bicyclelane", StringComparison.Ordinal) >= 0) &&
+                normalized.IndexOf(NormalizeName(mapPart), StringComparison.Ordinal) >= 0;
+        }
+
+        private static string NormalizeName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            return new string(name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         }
 
         private static bool HasCategory(NetGeometryPrefab geometry, ulong category)
