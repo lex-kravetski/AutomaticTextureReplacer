@@ -2917,13 +2917,20 @@ namespace AutomaticTextureReplacer
 
                 foreach (ComponentBase component in source.components ?? new List<ComponentBase>())
                 {
-                    if (clone is NetSectionPrefab && IsRoadBuilderLaneDiscoveryComponent(component.GetType()))
+                    if (component is ObsoleteIdentifiers)
                     {
-                        // Road Builder indexes every newly-created NetSectionPrefab
-                        // carrying either lane metadata component as custom content.
-                        // Replacement sections are implementation details, not new
-                        // Road Builder lanes; copying those markers makes its
-                        // validator report stale option combinations on our clones.
+                        // Runtime replacement prefabs have their own IDs and
+                        // must not claim the source prefab's legacy aliases.
+                        continue;
+                    }
+
+                    if (IsRoadBuilderComponent(component.GetType()))
+                    {
+                        // Runtime replacement prefabs are implementation details,
+                        // not Road Builder content. Copying any Road Builder
+                        // component makes replacement sections discoverable as
+                        // custom sections and can leave Road Builder with invalid
+                        // lane/configuration references.
                         continue;
                     }
 
@@ -2946,20 +2953,6 @@ namespace AutomaticTextureReplacer
                 if (uiIndex >= 0 && uiObject != null)
                     source.components.Insert(uiIndex, uiObject);
             }
-        }
-
-        private static bool IsRoadBuilderLaneDiscoveryComponent(Type componentType)
-        {
-            for (Type type = componentType; type != null && type != typeof(UnityEngine.Object); type = type.BaseType)
-            {
-                if (string.Equals(type.Name, "RoadBuilderLaneInfo", StringComparison.Ordinal) ||
-                    string.Equals(type.Name, "RoadBuilderLaneGroup", StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static ComponentBase CloneRoadBuilderComponent(ComponentBase source)
@@ -3019,6 +3012,48 @@ namespace AutomaticTextureReplacer
             return prefabType.GetInterfaces().Any(interfaceType =>
                 string.Equals(interfaceType.FullName, RoadBuilderNetworkBuilderPrefabInterfaceName,
                     StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// The game recomputes NetGeometryData.m_SurfaceType for every prefab that carries
+        /// NetGeometryData (NetSurfaceInitializeSystem.UpdateSurfaceTypes -> FindSurfaceType).
+        /// For a stock road it resolves the surface by scanning the surface pieces' asset GUIDs
+        /// against the registry built from NetSurfacePrefab.m_Surfaces. Replacement pieces carry
+        /// mod-owned SurfaceAsset GUIDs that are absent from that registry, so the scan returns
+        /// Entity.Null, the clone's m_SurfaceType becomes null, and junction composition
+        /// (SurfaceConnectionResolver.GetWinner / CalculateCrossRoles) can no longer see the road
+        /// arm. An adjacent Pedestrian Street then loses its CrossRole.Side, so
+        /// CompositionSelectSystem skips RemoveNeighbourPaving and the road's sidewalk bleeds into
+        /// the pedestrian node.
+        ///
+        /// FindSurfaceType has a fast path: when the prefab declares a NetSurface component it
+        /// returns that surface directly and never runs the GUID scan. Attach that component,
+        /// pointing at the same NetSurfacePrefab the source road resolves to, so the replacement
+        /// keeps the source surface type. NetSurface is an authoring-only marker (its
+        /// GetPrefabComponents/GetArchetypeComponents are empty) and is read by the game only in
+        /// FindSurfaceType, so adding it has no other side effects.
+        /// </summary>
+        private void TryAttachReplacementSurfaceType(NetGeometryPrefab clone, NetGeometryPrefab source)
+        {
+            if (clone == null || source == null)
+                return;
+
+            if (!m_PrefabSystem.TryGetEntity(source, out Entity sourceEntity) || !EntityManager.Exists(sourceEntity))
+                return;
+
+            if (!EntityManager.HasComponent<NetGeometryData>(sourceEntity))
+                return;
+
+            Entity sourceSurfaceType = EntityManager.GetComponentData<NetGeometryData>(sourceEntity).m_SurfaceType;
+            if (sourceSurfaceType == Entity.Null)
+                return;
+
+            if (!m_PrefabSystem.TryGetPrefab<NetSurfacePrefab>(sourceSurfaceType, out NetSurfacePrefab surfacePrefab) ||
+                surfacePrefab == null)
+                return;
+
+            NetSurface netSurface = clone.AddOrGetComponent<NetSurface>();
+            netSurface.m_Surface = surfacePrefab;
         }
 
         private static void MarkRuntimeReplacementAsDeleted(PrefabBase clone)
@@ -3126,6 +3161,7 @@ namespace AutomaticTextureReplacer
             clone.m_Sections = replacementSections;
             clone.Remove<UIObject>();
             MarkRuntimeReplacementAsDeleted(clone);
+            TryAttachReplacementSurfaceType(clone, source);
             Stopwatch addPrefabTimer = Stopwatch.StartNew();
             SetDiagnosticDetail("Prep: road registration");
             bool added = m_PrefabSystem.AddPrefab(clone);
