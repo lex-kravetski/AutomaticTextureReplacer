@@ -811,8 +811,6 @@ namespace AutomaticTextureReplacer
             Texture sourceTexture = null;
             Material prefabMaterial = renderedArea.m_Material;
             bool loadedSourceAsset = false;
-            bool isFrenchInspired09Diagnostic = string.Equals(prefab.name, "French Inspired 09 Surface",
-                StringComparison.Ordinal);
             string prefabId = prefab.GetPrefabID().ToString();
             try
             {
@@ -827,14 +825,6 @@ namespace AutomaticTextureReplacer
                 }
                 if (sourceTexture == null)
                 {
-                    if (isFrenchInspired09Diagnostic)
-                    {
-                        /* Mod.Log.WarnFormat(
-                            "French Inspired 09 Surface has no original normal map: renderedAreaGuid='{0}', normalAsset='{1}', prefabMaterial='{2}', prefabHasNormalProperty={3}",
-                            renderedArea.m_NormalMap?.guid.ToString() ?? "<none>",
-                            sourceAsset?.name ?? "<none>", prefabMaterial?.name ?? "<none>",
-                            prefabMaterial != null && prefabMaterial.HasProperty(s_NormalMapProperty)); */;
-                    }
                     return false;
                 }
 

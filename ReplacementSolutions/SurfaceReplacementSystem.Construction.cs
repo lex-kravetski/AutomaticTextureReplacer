@@ -81,11 +81,6 @@ namespace AutomaticTextureReplacer
                 foreach (Entity area in changedAreas)
                 {
                     Entity currentPrefab = EntityManager.GetComponentData<PrefabRef>(area).m_Prefab;
-                    if (m_PendingConstructionBatchRefreshes.Any(request => !request.MatchIndustryType && request.TargetPrefab == currentPrefab) &&
-                        m_LoggedConstructionGeometry.Add(area))
-                    {
-                        LogSurfaceGeometry("construction", area, currentPrefab);
-                    }
                     foreach (PendingConstructionBatchRefresh request in m_PendingConstructionBatchRefreshes)
                     {
                         if (request.TargetPrefab != currentPrefab)

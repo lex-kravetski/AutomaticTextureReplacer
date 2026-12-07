@@ -44,15 +44,6 @@ namespace AutomaticTextureReplacer
             public bool DiagnosticApplyStart;
         }
 
-        private sealed class PrefabCloneSample
-        {
-            public string Kind;
-            public string Name;
-            public double Milliseconds;
-            public int ComponentCount;
-            public string Components;
-        }
-
         private sealed class ReplacementTiming
         {
             public readonly Stopwatch Total = Stopwatch.StartNew();
@@ -70,9 +61,6 @@ namespace AutomaticTextureReplacer
             public double CloneJsonSerializeMilliseconds;
             public double CloneJsonLoadMilliseconds;
             public double CloneJsonDeserializeMilliseconds;
-            public double CloneComponentCopyMilliseconds;
-            public readonly Dictionary<string, double> CloneComponentMilliseconds =
-                new Dictionary<string, double>(StringComparer.Ordinal);
             public double PrefabUpdateWaitMilliseconds;
             public double AssetDatabaseWaitMilliseconds;
             public double PrefabValidationMilliseconds;
@@ -85,7 +73,6 @@ namespace AutomaticTextureReplacer
             public int LodPrefabsCreated;
             public int SectionPrefabsCreated;
             public int RoadPrefabsCreated;
-            public readonly List<PrefabCloneSample> CloneSamples = new List<PrefabCloneSample>();
 
             public ReplacementTiming(string origin)
             {
@@ -261,7 +248,6 @@ namespace AutomaticTextureReplacer
         private Dictionary<Entity, Entity> m_DiagnosticPreparedRoads;
         private Dictionary<Entity, Entity> m_DiagnosticPreparedSourceRoadByCurrentPrefab;
         private bool m_RoadBuilderWarmupCompleted;
-        private int m_LastRoadBuilderWarmupPrefabCount = -1;
         private EntityQuery m_RoadPrefabQuery;
         private EntityQuery m_RoadInstanceQuery;
         private EntityQuery m_NewRoadInstanceQuery;
@@ -480,6 +466,21 @@ namespace AutomaticTextureReplacer
 
         internal int PatchTransitionLanesBeforeLaneSystem()
         {
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            int result = PatchTransitionLanesCore();
+            double elapsedMs = watch.Elapsed.TotalMilliseconds;
+            if (elapsedMs >= 15.0)
+            {
+                Mod.Log.WarnFormat(
+                    "PatchTransitionLanes took {0} ms (runs in PreCulling, twice per frame); changedLanes={1}",
+                    elapsedMs.ToString("F1"),
+                    result);
+            }
+            return result;
+        }
+
+        private int PatchTransitionLanesCore()
+        {
             int changedLanes = 0;
             var originalsByReplacement = new Dictionary<Entity, Entity>();
             foreach (RulePrefabCache knownCache in m_ReplacementCachesByRule.Values.Concat(m_RetiredReplacementCaches))
@@ -684,6 +685,11 @@ namespace AutomaticTextureReplacer
 
         protected override void OnUpdate()
         {
+            Mod.TimeSystem("RoadReplacementSystem", OnUpdateImpl);
+        }
+
+        private void OnUpdateImpl()
+        {
             // PrefabSystem and systems such as FindIt's prefab indexer must not
             // be updated recursively while the game is still loading.
             if (GameManager.instance != null && GameManager.instance.isGameLoading)
@@ -760,14 +766,9 @@ namespace AutomaticTextureReplacer
 
             // Normally this one-time warmup has already run in the main menu.
             // Keep a preload fallback in case a save is opened before the road
-            // prefab catalog had time to settle there.
-            int roadPrefabCount = m_RoadPrefabQuery.CalculateEntityCount();
-            if (roadPrefabCount != m_LastRoadBuilderWarmupPrefabCount)
-            {
-                m_LastRoadBuilderWarmupPrefabCount = roadPrefabCount;
-                m_RoadBuilderWarmupCompleted = false;
-            }
-
+            // prefab catalog had time to settle there. This warmup runs once
+            // per session: our runtime replacement prefabs changing the road
+            // prefab count must not re-trigger it.
             if (!m_RoadBuilderWarmupCompleted)
                 TryWarmRoadBuilderComponentSerialization();
         }
@@ -775,12 +776,6 @@ namespace AutomaticTextureReplacer
         internal void PrepareRoadBuilderSerializationWhenMenuReady()
         {
             int roadPrefabCount = m_RoadPrefabQuery.CalculateEntityCount();
-            if (roadPrefabCount != m_LastRoadBuilderWarmupPrefabCount)
-            {
-                m_LastRoadBuilderWarmupPrefabCount = roadPrefabCount;
-                m_RoadBuilderWarmupCompleted = false;
-            }
-
             if (roadPrefabCount > 0 && !m_RoadBuilderWarmupCompleted)
                 TryWarmRoadBuilderComponentSerialization();
         }
@@ -1647,45 +1642,6 @@ namespace AutomaticTextureReplacer
                 timing.PrefabValidationMilliseconds, timing.RoadPrefabReplacementMilliseconds,
                 otherMilliseconds, totalMilliseconds,
                 timing.DeferredPasses); */
-
-            if (timing.CloneSamples.Count > 0)
-            {
-                string slowest = string.Join("; ", timing.CloneSamples
-                    .OrderByDescending(sample => sample.Milliseconds)
-                    .Take(8)
-                    .Select(sample => string.Format(CultureInfo.InvariantCulture,
-                        "{0}:'{1}'={2:F1}ms,components={3}[{4}]",
-                        sample.Kind, sample.Name, sample.Milliseconds, sample.ComponentCount, sample.Components)));
-                /* Mod.Log.InfoFormat("Road prefab clone profile: samples={0}, slowest=[{1}]",
-                    timing.CloneSamples.Count, slowest); */
-                string componentTimes = string.Join(", ", timing.CloneComponentMilliseconds
-                    .OrderByDescending(entry => entry.Value)
-                    .Take(8)
-                    .Select(entry => string.Format(CultureInfo.InvariantCulture,
-                        "{0}={1:F1}ms", entry.Key, entry.Value)));
-                /* Mod.Log.InfoFormat(
-                    "Road prefab clone stages: toJsonMs={0:F1}, jsonLoadMs={1:F1}, fromJsonMs={2:F1}, componentCopyMs={3:F1}, componentTimes=[{4}]",
-                    timing.CloneJsonSerializeMilliseconds, timing.CloneJsonLoadMilliseconds,
-                    timing.CloneJsonDeserializeMilliseconds, timing.CloneComponentCopyMilliseconds,
-                    componentTimes); */
-            }
-        }
-
-        private static void RecordPrefabClone(ReplacementTiming timing, string kind, PrefabBase source,
-            double milliseconds)
-        {
-            if (timing == null || timing.IsRailway || source == null) return;
-            ComponentBase[] components = source.components?.Where(component => component != null).ToArray() ??
-                Array.Empty<ComponentBase>();
-            timing.CloneSamples.Add(new PrefabCloneSample
-            {
-                Kind = kind,
-                Name = source.name,
-                Milliseconds = milliseconds,
-                ComponentCount = components.Length,
-                Components = string.Join(",", components.Select(component => component.GetType().Name)
-                    .Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)),
-            });
         }
 
         private RulePrefabCache GetOrCreateRuleCache(int ruleId, string variantKey)
@@ -2190,7 +2146,6 @@ namespace AutomaticTextureReplacer
                     sourcePiece.name, rule.id, cache, "NetPiecePrefab", cacheKey), timing);
                 cloneTimer.Stop();
                 timing.PrefabCloneMilliseconds += cloneTimer.Elapsed.TotalMilliseconds;
-                RecordPrefabClone(timing, "piece", sourcePiece, cloneTimer.Elapsed.TotalMilliseconds);
                 CopyRenderGeometry(sourcePiece, clone);
                 clone.Remove<UIObject>();
                 if (clonedMaterials != null) clone.surfaceAssets = clonedMaterials;
@@ -2492,7 +2447,6 @@ namespace AutomaticTextureReplacer
                 BuildReplacementPrefabName(source.name, ruleId, cache, "NetLaneGeometryPrefab", cacheKey), timing);
             cloneTimer.Stop();
             timing.PrefabCloneMilliseconds += cloneTimer.Elapsed.TotalMilliseconds;
-            RecordPrefabClone(timing, "crosswalk lane", source, cloneTimer.Elapsed.TotalMilliseconds);
             clone.m_Meshes = replacementMeshes;
             if (replacementAuxiliaryLanes != null && clone.TryGet<AuxiliaryLanes>(out AuxiliaryLanes cloneAuxiliary))
                 cloneAuxiliary.m_AuxiliaryLanes = replacementAuxiliaryLanes;
@@ -2822,7 +2776,6 @@ namespace AutomaticTextureReplacer
                 source.name, ruleId, cache, "RenderPrefab", cacheKey), timing);
             cloneTimer.Stop();
             timing.PrefabCloneMilliseconds += cloneTimer.Elapsed.TotalMilliseconds;
-            RecordPrefabClone(timing, "lod", source, cloneTimer.Elapsed.TotalMilliseconds);
             CopyRenderGeometry(source, clone);
             bool changed = clonedMaterials != null;
             if (changed) clone.surfaceAssets = clonedMaterials;
@@ -2934,17 +2887,10 @@ namespace AutomaticTextureReplacer
                         continue;
                     }
 
-                    Stopwatch componentTimer = Stopwatch.StartNew();
                     ComponentBase componentClone = CloneRoadBuilderComponent(component);
                     componentClone.name = component.name;
                     componentClone.prefab = clone;
                     clone.components.Add(componentClone);
-                    componentTimer.Stop();
-                    double componentMilliseconds = componentTimer.Elapsed.TotalMilliseconds;
-                    timing.CloneComponentCopyMilliseconds += componentMilliseconds;
-                    string componentName = component.GetType().Name;
-                    timing.CloneComponentMilliseconds.TryGetValue(componentName, out double previous);
-                    timing.CloneComponentMilliseconds[componentName] = previous + componentMilliseconds;
                 }
                 return clone;
             }
@@ -3157,7 +3103,6 @@ namespace AutomaticTextureReplacer
                 sourceName + ReplacementRoadNameMarker + BuildReplacementPrefabHash(cache, "RoadPrefab", cacheKey), timing);
             cloneTimer.Stop();
             timing.PrefabCloneMilliseconds += cloneTimer.Elapsed.TotalMilliseconds;
-            RecordPrefabClone(timing, "road", source, cloneTimer.Elapsed.TotalMilliseconds);
             clone.m_Sections = replacementSections;
             clone.Remove<UIObject>();
             MarkRuntimeReplacementAsDeleted(clone);
@@ -3256,7 +3201,6 @@ namespace AutomaticTextureReplacer
             var clone = ClonePrefabWithoutUiObject(source, cloneName, timing);
             cloneTimer.Stop();
             timing.PrefabCloneMilliseconds += cloneTimer.Elapsed.TotalMilliseconds;
-            RecordPrefabClone(timing, "section", source, cloneTimer.Elapsed.TotalMilliseconds);
             clone.m_Pieces = replacementPiecesInfo;
             clone.m_SubSections = replacementSubSections;
             clone.Remove<UIObject>();

@@ -399,6 +399,11 @@ namespace AutomaticTextureReplacer
 
         protected override void OnUpdate()
         {
+            Mod.TimeSystem("ReplacementSolutionsUISystem", OnUpdateImpl);
+        }
+
+        private void OnUpdateImpl()
+        {
             base.OnUpdate();
             ProcessRoadTextureGenerationTasks();
             // m_RoadReplacementPhase.Update(RoadReplacementSystem.GetDiagnosticPhase());
@@ -442,8 +447,17 @@ namespace AutomaticTextureReplacer
             {
                 m_LastCatalogRoadPrefabCount = catalogRoadPrefabCount;
                 m_CatalogRoadPrefabStableFrames = 0;
-                m_RoadCatalogBuildPending = true;
-                m_RoadCatalogBuildCompleted = false;
+                // The road picker catalog only ever lists the base-game road
+                // types (Road/Railway/Tram/Bicycle/Pedestrian) and captures a
+                // Blit + ReadPixels + EncodeToPNG preview for every region.
+                // Applying a rule creates our own runtime replacement road
+                // prefabs, which changes this count; that must NOT re-arm the
+                // catalog, or the whole preview capture re-runs on the main
+                // thread ~120 frames later and freezes the game right after a
+                // replacement. Build it once per session; keep retrying only
+                // while it has never succeeded.
+                if (!m_RoadCatalogBuildCompleted)
+                    m_RoadCatalogBuildPending = true;
             }
             else if (catalogRoadPrefabCount > 0)
             {

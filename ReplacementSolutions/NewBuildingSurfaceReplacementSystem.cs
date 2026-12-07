@@ -113,6 +113,11 @@ namespace AutomaticTextureReplacer
 
         protected override void OnUpdate()
         {
+            Mod.TimeSystem("NewBuildingSurfaceReplacementSystem", OnUpdateImpl);
+        }
+
+        private void OnUpdateImpl()
+        {
             if (Mod.Settings == null)
             {
                 return;

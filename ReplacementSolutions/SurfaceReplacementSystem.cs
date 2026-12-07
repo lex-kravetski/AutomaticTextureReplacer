@@ -37,17 +37,6 @@ namespace AutomaticTextureReplacer
             public Entity DefaultPrefab;
         }
 
-        private sealed class TemporaryPreviewReplacementTrace
-        {
-            public Entity InitialOwner;
-            public Entity OriginalPrefab;
-            public Entity TargetPrefab;
-            public int OriginalBatchIndex;
-            public int ReplacedAtFrame;
-            public bool CleanupFlagsLogged;
-            public bool LongLivedWarningLogged;
-        }
-
         private sealed class PendingBatchDiagnostic
         {
             public Entity Area;
@@ -148,10 +137,8 @@ namespace AutomaticTextureReplacer
         private readonly List<PendingBatchDiagnostic> m_PendingBatchDiagnostics = new List<PendingBatchDiagnostic>();
         private readonly List<PendingRevertChange> m_PendingRevertChanges = new List<PendingRevertChange>();
         private readonly List<PendingConstructionBatchRefresh> m_PendingConstructionBatchRefreshes = new List<PendingConstructionBatchRefresh>();
-        private readonly Dictionary<Entity, TemporaryPreviewReplacementTrace> m_TemporaryPreviewReplacementTraces = new Dictionary<Entity, TemporaryPreviewReplacementTrace>();
         private readonly Dictionary<Entity, Entity> m_ReplacementMaterialSources = new Dictionary<Entity, Entity>();
         private readonly Dictionary<Entity, int> m_EffectiveDecalLayerMasks = new Dictionary<Entity, int>();
-        private readonly HashSet<Entity> m_LoggedConstructionGeometry = new HashSet<Entity>();
         private readonly HashSet<Entity> m_ProcessedCreatedSurfaceAreas = new HashSet<Entity>();
         private readonly HashSet<Entity> m_QueuedConstructionSurfaceAreas = new HashSet<Entity>();
         private readonly Dictionary<Entity, UnityEngine.Material> m_AppliedReplacementMaterials = new Dictionary<Entity, UnityEngine.Material>();
@@ -180,11 +167,40 @@ namespace AutomaticTextureReplacer
         private EntityQuery m_DeferredIndustryRootCloneQuery;
         private EntityQuery m_PendingCreationDefinitionQuery;
         private EntityQuery m_CreatedSpecialIndustryFieldQuery;
-        private EntityQuery m_AreaBatchEntityQuery;
         private PrefabSystem m_PrefabSystem;
         private AreaBatchSystem m_AreaBatchSystem;
         private ToolOutputBarrier m_ToolOutputBarrier;
         private long m_NextOperationId;
+
+        // Frame/section timing used to locate post-replacement hitches. The gap
+        // between consecutive OnUpdate calls spans the whole frame, so a large
+        // gap means something stalled the frame; comparing it against our own
+        // OnUpdate duration tells us whether the stall is inside this system or
+        // in the game/another mod. Only logs when a threshold is crossed.
+        private const double k_FrameHitchLogThresholdMs = 350.0;
+        private const double k_OwnUpdateLogThresholdMs = 60.0;
+        private const double k_SectionLogThresholdMs = 25.0;
+        // Continuously running clock (never reset) for measuring the gap between
+        // consecutive OnUpdate calls, i.e. the whole frame including rendering
+        // and other systems.
+        private static readonly System.Diagnostics.Stopwatch s_Clock = System.Diagnostics.Stopwatch.StartNew();
+        // Reset every OnUpdate for measuring individual section durations.
+        private static readonly System.Diagnostics.Stopwatch s_UpdateWatch = new System.Diagnostics.Stopwatch();
+        private long m_LastOnUpdateTimestamp;
+        private double m_LastOwnUpdateMs;
+        // Counts how many area prefabs this system mutated (Replace/Revert) during
+        // the current OnUpdate. Structural changes are applied later by the tool
+        // output barrier inside the game's own systems, so timing our OnUpdate
+        // alone cannot show whether we provoked heavy AreaBatchSystem work. Logging
+        // this alongside the frame gap proves whether a stall followed our changes.
+        private int m_AreaChangesThisFrame;
+        private int m_AreaChangesLastFrame;
+        // Managed GC collections between consecutive OnUpdate calls. A multi-second
+        // stall that coincides with a Gen2 collection points at garbage pressure
+        // from per-frame allocations anywhere in the frame (ours or the game's).
+        private int m_LastGen0Collections;
+        private int m_LastGen1Collections;
+        private int m_LastGen2Collections;
 
         private static readonly FieldInfo s_NativeBatchDataField = typeof(AreaBatchSystem).GetField(
             "m_NativeBatchData",
@@ -560,22 +576,58 @@ namespace AutomaticTextureReplacer
                     ComponentType.ReadOnly<Deleted>(),
                 },
             });
-            m_AreaBatchEntityQuery = GetEntityQuery(new EntityQueryDesc
-            {
-                All = new[] { ComponentType.ReadWrite<Batch>() },
-                None = new[]
-                {
-                    ComponentType.ReadOnly<Temp>(),
-                    ComponentType.ReadOnly<Deleted>(),
-                },
-            });
         }
 
         protected override void OnUpdate()
         {
+            long nowMs = s_Clock.ElapsedMilliseconds;
+            int gen0 = GC.CollectionCount(0);
+            int gen1 = GC.CollectionCount(1);
+            int gen2 = GC.CollectionCount(2);
+            if (m_LastOnUpdateTimestamp != 0)
+            {
+                double frameGapMs = nowMs - m_LastOnUpdateTimestamp;
+                if (frameGapMs >= k_FrameHitchLogThresholdMs)
+                {
+                    Mod.Log.WarnFormat(
+                        "Frame hitch: {0} ms between OnUpdate calls; our OnUpdate took {1} ms and changed {2} area prefab(s) last frame; GC since last frame gen0={3} gen1={4} gen2={5} (stall likely outside this system)",
+                        frameGapMs.ToString("F0"),
+                        m_LastOwnUpdateMs.ToString("F0"),
+                        m_AreaChangesLastFrame,
+                        gen0 - m_LastGen0Collections,
+                        gen1 - m_LastGen1Collections,
+                        gen2 - m_LastGen2Collections);
+                }
+            }
+            m_LastOnUpdateTimestamp = nowMs;
+            m_LastGen0Collections = gen0;
+            m_LastGen1Collections = gen1;
+            m_LastGen2Collections = gen2;
+
+            s_UpdateWatch.Restart();
+            double sectionStart = 0.0;
+            double slowestSectionMs = 0.0;
+            string slowestSection = null;
+            void Section(string name)
+            {
+                double end = s_UpdateWatch.Elapsed.TotalMilliseconds;
+                double elapsed = end - sectionStart;
+                sectionStart = end;
+                if (elapsed > slowestSectionMs)
+                {
+                    slowestSectionMs = elapsed;
+                    slowestSection = name;
+                }
+                if (elapsed >= k_SectionLogThresholdMs)
+                {
+                    Mod.Log.WarnFormat("OnUpdate section '{0}' took {1} ms", name, elapsed.ToString("F0"));
+                }
+            }
+
             PrewarmTransparentIndustryPrefabClones();
+            Section("PrewarmTransparentIndustryPrefabClones");
             ProcessNewBuildingSurfaces();
-            TraceTemporaryPreviewReplacementLifetimes();
+            Section("ProcessNewBuildingSurfaces");
             // Copy the entries before iterating. Reapplying source edge settings can
             // discover/cache a replacement and add an entry to the dictionary, which
             // must not mutate the collection being enumerated.
@@ -583,6 +635,7 @@ namespace AutomaticTextureReplacer
             {
                 CopyReplacementDecalLayerMask(replacement.Value, replacement.Key);
             }
+            Section("CopyReplacementDecalLayerMask");
 
             m_IndustryAreasScheduledThisFrame.Clear();
             m_IndustryAreasRevertedThisFrame.Clear();
@@ -596,14 +649,22 @@ namespace AutomaticTextureReplacer
                 m_ConstructionRefreshGeneration = generation;
                 m_PendingConstructionBatchRefreshes.Clear();
             }
+            Section("FrameState");
 
             ProcessPendingRevertRefresh();
+            Section("ProcessPendingRevertRefresh");
             ProcessTemporarySurfacePreviews();
+            Section("ProcessTemporarySurfacePreviews");
             ProcessPendingConstructionBatchRefreshes();
+            Section("ProcessPendingConstructionBatchRefreshes");
             ProcessCreatedSpecialIndustryFields();
+            Section("ProcessCreatedSpecialIndustryFields");
             ProcessUpdatedIndustrySurfaceOverlays();
+            Section("ProcessUpdatedIndustrySurfaceOverlays");
             ProcessUpdatedSpecialIndustryAreaBindings();
+            Section("ProcessUpdatedSpecialIndustryAreaBindings");
             LogPendingBatchDiagnostics();
+            Section("LogPendingBatchDiagnostics");
             while (TryDequeue(out ReplacementRequest request))
             {
                 if (request.RevertAll)
@@ -619,8 +680,23 @@ namespace AutomaticTextureReplacer
                     ProcessReplacement(request);
                 }
             }
+            Section("ReplacementRequests");
             ProcessDeferredIndustryRootClones();
+            Section("ProcessDeferredIndustryRootClones");
             ProcessPendingTemporarySurfaceReplacements();
+            Section("ProcessPendingTemporarySurfaceReplacements");
+
+            m_LastOwnUpdateMs = s_UpdateWatch.Elapsed.TotalMilliseconds;
+            m_AreaChangesLastFrame = m_AreaChangesThisFrame;
+            m_AreaChangesThisFrame = 0;
+            if (m_LastOwnUpdateMs >= k_OwnUpdateLogThresholdMs)
+            {
+                Mod.Log.WarnFormat(
+                    "SurfaceReplacementSystem.OnUpdate took {0} ms; slowest section '{1}' {2} ms",
+                    m_LastOwnUpdateMs.ToString("F0"),
+                    slowestSection,
+                    slowestSectionMs.ToString("F0"));
+            }
         }
 
 

@@ -23,30 +23,13 @@ using PrefabSubAreaNode = Game.Prefabs.SubAreaNode;
 namespace AutomaticTextureReplacer
 {
     public sealed partial class SurfaceReplacementSystem
-    {        private void LogSurfaceGeometry(string path, Entity area, Entity prefab)
-        {
-            Entity building = GetOwningBuildingEntity(area);
-            string nodes = "<none>";
-            string offsets = "<none>";
-            if (EntityManager.HasBuffer<Game.Areas.Node>(area))
-            {
-                DynamicBuffer<Game.Areas.Node> buffer = EntityManager.GetBuffer<Game.Areas.Node>(area, true);
-                nodes = string.Join("; ", Enumerable.Range(0, buffer.Length).Select(i => buffer[i].m_Position.ToString()));
-            }
-            if (EntityManager.HasBuffer<Game.Areas.Expand>(area))
-            {
-                DynamicBuffer<Game.Areas.Expand> buffer = EntityManager.GetBuffer<Game.Areas.Expand>(area, true);
-                offsets = string.Join("; ", Enumerable.Range(0, buffer.Length).Select(i => buffer[i].m_Offset.ToString()));
-            }
-            using (NativeArray<ComponentType> components = EntityManager.GetComponentTypes(area, Allocator.Temp))
-            {
-                /* Mod.Log.InfoFormat(
-                    "Surface geometry comparison: path={0}, area={1}, building={2}, asset='{3}', prefab='{4}', components=[{5}], nodes=[{6}], expansionOffsets=[{7}]",
-                    path, area, building, GetAssetName(building), m_PrefabSystem.GetPrefabName(prefab),
-                    string.Join(", ", components.ToArray().Select(component => component.ToString())), nodes, offsets); */
-            }
-        }
-
+    {
+        // Per-area batch diagnostics are now observation-only. The game's
+        // AreaBatchSystem re-derives each area's batch index from its current
+        // PrefabRef every frame (see LogPendingBatchDiagnostics), so a global
+        // rebuild is never performed. The diagnostics remain to log any case
+        // where the game would still have needed one, which would indicate a
+        // real self-heal failure worth investigating.
         private void QueueBatchDiagnostic(Entity areaEntity, Entity sourcePrefab, Entity targetPrefab, string sourceName, string targetName)
         {
             // Temporary areas are frequently replaced by placement tools and
@@ -141,9 +124,6 @@ namespace AutomaticTextureReplacer
                 Entity currentPrefab = EntityManager.HasComponent<PrefabRef>(diagnostic.Area)
                     ? EntityManager.GetComponentData<PrefabRef>(diagnostic.Area).m_Prefab
                     : Entity.Null;
-                string currentPrefabName = currentPrefab != Entity.Null
-                    ? m_PrefabSystem.GetPrefabName(currentPrefab)
-                    : "<no PrefabRef>";
                 int currentPrefabBatch = currentPrefab != Entity.Null && EntityManager.HasComponent<RenderedAreaData>(currentPrefab)
                     ? EntityManager.GetComponentData<RenderedAreaData>(currentPrefab).m_BatchIndex
                     : -1;
@@ -160,10 +140,14 @@ namespace AutomaticTextureReplacer
                     currentPrefabIsOurTransparentClone;
                 bool hasBatch = EntityManager.HasComponent<Batch>(diagnostic.Area);
                 Batch batch = hasBatch ? EntityManager.GetComponentData<Batch>(diagnostic.Area) : default(Batch);
-                bool hasUpdated = EntityManager.HasComponent<Updated>(diagnostic.Area);
-                bool prefabMatches = currentPrefab == diagnostic.ExpectedPrefab ||
-                    (hasSpecialIndustryMarker &&
-                     string.Equals(currentPrefabName, diagnostic.TargetName, StringComparison.Ordinal));
+                bool prefabMatches = currentPrefab == diagnostic.ExpectedPrefab;
+                if (!prefabMatches && hasSpecialIndustryMarker && currentPrefab != Entity.Null)
+                {
+                    // A new internal industry clone can share the target prefab's
+                    // display name while being a different entity.
+                    prefabMatches = string.Equals(m_PrefabSystem.GetPrefabName(currentPrefab),
+                        diagnostic.TargetName, StringComparison.Ordinal);
+                }
                 // PrefabSystem assigns a batch to newly registered visual variants
                 // asynchronously. The value captured when queuing can be stale (often 0).
                 if (prefabMatches && currentPrefabBatch >= 0)
@@ -175,7 +159,7 @@ namespace AutomaticTextureReplacer
                     batch.m_BatchIndex >= 0 && TryBatchContainsArea(batch.m_BatchIndex, diagnostic.Area, out _))
                 {
                     string runtimeBatchMaterial = GetAreaBatchMaterialName(batch.m_BatchIndex);
-                    string expectedRuntimeMaterial = "Area batch (" + currentPrefabName + ")";
+                    string expectedRuntimeMaterial = "Area batch (" + m_PrefabSystem.GetPrefabName(currentPrefab) + ")";
                     if (string.Equals(runtimeBatchMaterial, expectedRuntimeMaterial, StringComparison.Ordinal))
                     {
                         // A registered runtime clone can have prefab BatchIndex 0 while
@@ -185,46 +169,7 @@ namespace AutomaticTextureReplacer
                         diagnostic.ExpectedBatchIndex = batch.m_BatchIndex;
                     }
                 }
-                if (hasSpecialIndustryMarker && prefabMatches && currentPrefabBatch > 0 &&
-                    (diagnostic.FramesChecked == 1 || diagnostic.FramesChecked == 2) &&
-                    currentPrefabBatch < m_AreaBatchSystem.GetBatchCount())
-                {
-                    bool texturesReady = m_AreaBatchSystem.GetAreaBatch(currentPrefabBatch, out _, out _, out _,
-                        out UnityEngine.Material batchMaterial, out _, out _, out _);
-                    if (m_PrefabSystem.TryGetPrefab<PrefabBase>(currentPrefab, out PrefabBase currentAsset) &&
-                        currentAsset != null && currentAsset.TryGet<RenderedArea>(out RenderedArea rendered) &&
-                        rendered != null)
-                    {
-                        /* Mod.Log.InfoFormat(
-                            "Transparent industry render path: area={0}, prefabEntity={1}, batch={2}, material='{3}', shader='{4}', alpha={5}, maps={6}/{7}/{8}, texturesReady={9}",
-                            diagnostic.Area,
-                            currentPrefab,
-                            currentPrefabBatch,
-                            batchMaterial != null ? batchMaterial.name : "<none>",
-                            batchMaterial != null ? batchMaterial.shader.name : "<none>",
-                            batchMaterial != null && batchMaterial.HasProperty("_BaseColor")
-                                ? batchMaterial.GetColor("_BaseColor").a : rendered.m_BaseColor.a,
-                            rendered.m_BaseColorMap != null,
-                            rendered.m_NormalMap != null,
-                            rendered.m_MaskMap != null,
-                            texturesReady); */
-                    }
-                }
                 bool batchMatches = hasBatch && batch.m_BatchIndex == diagnostic.ExpectedBatchIndex;
-                /* Mod.Log.InfoFormat(
-                    "Area batch diagnostic: area={0}, check={1}, currentPrefab='{2}', currentPrefabBatch={3}, expectedPrefab='{4}', expectedBatch={5}, actualBatch={6}, allocated={7}, visible={8}, hasUpdated={9}, prefabMatches={10}, batchMatches={11}",
-                    diagnostic.Area,
-                    diagnostic.FramesChecked,
-                    currentPrefabName,
-                    currentPrefabBatch,
-                    diagnostic.TargetName,
-                    diagnostic.ExpectedBatchIndex,
-                    hasBatch ? batch.m_BatchIndex : -1,
-                    hasBatch ? batch.m_AllocatedSize : 0,
-                    hasBatch ? batch.m_VisibleCount : 0,
-                    hasUpdated,
-                    prefabMatches,
-                    batchMatches); */
 
                 if (prefabMatches && !batchMatches && diagnostic.ExpectedBatchIndex >= 0)
                 {
@@ -263,7 +208,7 @@ namespace AutomaticTextureReplacer
 
                 if (prefabMatches && batchMatches)
                 {
-                    bool sourceContainsArea = LogBatchMembership(diagnostic);
+                    bool sourceContainsArea = TryBatchContainsArea(diagnostic.SourceBatchIndex, diagnostic.Area, out _);
                     bool targetContainsArea = TryBatchContainsArea(diagnostic.ExpectedBatchIndex, diagnostic.Area, out _);
                     bool sourceAndTargetAreSameBatch = diagnostic.SourceBatchIndex >= 0 &&
                         diagnostic.SourceBatchIndex == diagnostic.ExpectedBatchIndex;
@@ -321,69 +266,21 @@ namespace AutomaticTextureReplacer
                 }
             }
 
+            // The game's AreaBatchSystem already re-derives every area's batch
+            // index from its current PrefabRef each frame: QueryCullingJob
+            // releases the old allocation for areas flagged Updated, and
+            // CullingActionJob re-reads the batch index from the new prefab's
+            // RenderedAreaData and re-allocates the area in the correct batch.
+            // A global rebuild that resets every area's Batch component is
+            // therefore unnecessary and costs ~1-2s. We never rebuild; we only
+            // log when a diagnostic still wanted one, to confirm the game
+            // self-heals without it.
             if (rebuildAreaBatchCaches)
             {
-                RebuildAreaBatchCaches();
+                Mod.Log.InfoFormat(
+                    "AreaBatchSystem global rebuild suppressed (game self-heals via Updated areas); pendingDiagnostics={0}",
+                    m_PendingBatchDiagnostics.Count);
             }
-
-        }
-
-        private bool LogBatchMembership(PendingBatchDiagnostic diagnostic)
-        {
-            try
-            {
-                string sourceMaterial = GetAreaBatchMaterialName(diagnostic.SourceBatchIndex);
-                string targetMaterial = GetAreaBatchMaterialName(diagnostic.ExpectedBatchIndex);
-                bool sourceContainsArea = TryBatchContainsArea(diagnostic.SourceBatchIndex, diagnostic.Area, out int sourceAreaCount);
-                bool targetContainsArea = TryBatchContainsArea(diagnostic.ExpectedBatchIndex, diagnostic.Area, out int targetAreaCount);
-                /* Mod.Log.InfoFormat(
-                    "Area batch membership: area={0}, sourceBatch={1}, sourceMaterial='{2}', sourceAreaCount={3}, sourceContainsArea={4}, targetBatch={5}, targetMaterial='{6}', targetAreaCount={7}, targetContainsArea={8}",
-                    diagnostic.Area,
-                    diagnostic.SourceBatchIndex,
-                    sourceMaterial,
-                    sourceAreaCount,
-                    sourceContainsArea,
-                    diagnostic.ExpectedBatchIndex,
-                    targetMaterial,
-                    targetAreaCount,
-                    targetContainsArea); */
-                return sourceContainsArea;
-            }
-            catch (Exception)
-            {
-                /* Mod.Log.WarnFormat(
-                    "Area batch membership diagnostic failed: area={0}, error={1}",
-                    diagnostic.Area,
-                    exception); */
-                return false;
-            }
-        }
-
-        private void RebuildAreaBatchCaches()
-        {
-            m_AreaBatchSystem.PreDeserialize(default(Context));
-            NativeArray<Entity> areas = m_AreaBatchEntityQuery.ToEntityArray(Allocator.Temp);
-            int areaCount = areas.Length;
-            try
-            {
-                for (int i = 0; i < areas.Length; i++)
-                {
-                    Entity area = areas[i];
-                    if (EntityManager.Exists(area) && !EntityManager.HasComponent<Deleted>(area) &&
-                        !EntityManager.HasComponent<Temp>(area) && EntityManager.HasComponent<Batch>(area))
-                    {
-                        EntityManager.SetComponentData(area, default(Batch));
-                    }
-                }
-            }
-            finally
-            {
-                areas.Dispose();
-            }
-
-            /* Mod.Log.WarnFormat(
-                "AreaBatchSystem cache rebuild requested: resetBatchComponents={0}; visible area batches will be regenerated by the game",
-                areaCount); */
         }
 
         private string GetAreaBatchMaterialName(int batchIndex)
@@ -418,8 +315,8 @@ namespace AutomaticTextureReplacer
             }
 
             object nativeBatchData = s_NativeBatchDataField.GetValue(m_AreaBatchSystem);
-            object batch = GetIndexedValue(nativeBatchData, batchIndex);
-            FieldInfo areaMetaDataField = batch.GetType().GetField("m_AreaMetaData", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            object batch = GetIndexedValueCached(nativeBatchData, batchIndex);
+            FieldInfo areaMetaDataField = GetFieldCached(batch.GetType(), "m_AreaMetaData");
             object areaMetaData = areaMetaDataField?.GetValue(batch);
             if (areaMetaData == null)
             {
@@ -430,14 +327,16 @@ namespace AutomaticTextureReplacer
             bool containsArea = false;
             for (int i = 0; i < length; i++)
             {
-                object item = GetIndexedValue(areaMetaData, i);
-                FieldInfo entityField = item.GetType().GetField("m_Entity", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (entityField?.GetValue(item) is Entity indexedArea)
+                object item = GetIndexedValueCached(areaMetaData, i);
+                if (item == null)
                 {
-                    if (indexedArea == area)
-                    {
-                        containsArea = true;
-                    }
+                    continue;
+                }
+                FieldInfo entityField = GetFieldCached(item.GetType(), "m_Entity");
+                if (entityField?.GetValue(item) is Entity indexedArea && indexedArea == area)
+                {
+                    containsArea = true;
+                    break;
                 }
             }
 
@@ -445,36 +344,52 @@ namespace AutomaticTextureReplacer
             return containsArea;
         }
 
-        private static int GetCollectionLength(object collection)
+        private static readonly Dictionary<Type, FieldInfo> s_FieldInfoCache = new Dictionary<Type, FieldInfo>();
+        private static readonly Dictionary<Type, object> s_IndexAccessorCache = new Dictionary<Type, object>();
+        private static readonly Dictionary<Type, PropertyInfo> s_LengthPropertyCache = new Dictionary<Type, PropertyInfo>();
+
+        private static FieldInfo GetFieldCached(Type type, string name)
         {
-            PropertyInfo lengthProperty = collection.GetType().GetProperty("Length", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                ?? collection.GetType().GetProperty("Count", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            return lengthProperty != null ? (int)lengthProperty.GetValue(collection) : 0;
+            if (!s_FieldInfoCache.TryGetValue(type, out FieldInfo field))
+            {
+                field = type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                s_FieldInfoCache[type] = field;
+            }
+            return field;
         }
 
-        private static object GetIndexedValue(object collection, int index)
+        private static object GetIndexedValueCached(object collection, int index)
         {
             Type type = collection.GetType();
-            PropertyInfo itemProperty = type.GetProperty("Item", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (itemProperty != null)
+            if (!s_IndexAccessorCache.TryGetValue(type, out object accessor))
             {
-                return itemProperty.GetValue(collection, new object[] { index });
+                PropertyInfo itemProperty = type.GetProperty("Item", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                accessor = itemProperty != null
+                    ? (object)itemProperty
+                    : type.GetMethod("ElementAt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(int) }, null);
+                s_IndexAccessorCache[type] = accessor;
             }
-
-            MethodInfo elementAt = type.GetMethod("ElementAt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(int) }, null);
-            if (elementAt != null)
+            switch (accessor)
             {
-                return elementAt.Invoke(collection, new object[] { index });
+                case PropertyInfo property:
+                    return property.GetValue(collection, new object[] { index });
+                case MethodInfo method:
+                    return method.Invoke(collection, new object[] { index });
+                default:
+                    throw new InvalidOperationException("Indexed collection accessor was not found for " + type.FullName);
             }
-
-            throw new InvalidOperationException("Indexed collection accessor was not found for " + type.FullName);
         }
 
-        private string DescribeSurfaceIds(IEnumerable<string> ids, Dictionary<string, Entity> surfaceEntitiesById)
+        private static int GetCollectionLength(object collection)
         {
-            return ids == null
-                ? "<none>"
-                : string.Join(", ", ids.Select(id => GetSurfaceDisplayName(id, surfaceEntitiesById)));
+            Type type = collection.GetType();
+            if (!s_LengthPropertyCache.TryGetValue(type, out PropertyInfo lengthProperty))
+            {
+                lengthProperty = type.GetProperty("Length", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    ?? type.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                s_LengthPropertyCache[type] = lengthProperty;
+            }
+            return lengthProperty != null ? (int)lengthProperty.GetValue(collection) : 0;
         }
 
         private string GetSurfaceDisplayName(string id, Dictionary<string, Entity> surfaceEntitiesById)
@@ -501,171 +416,6 @@ namespace AutomaticTextureReplacer
 
             content = value.Substring(openParenthesis + 1, closeParenthesis - openParenthesis - 1);
             return true;
-        }
-
-        private void LogSpecialIndustryAreaInventory(long operationId)
-        {
-            using (NativeArray<Entity> areas = m_SpecialIndustryAreaQuery.ToEntityArray(Allocator.Temp))
-            {
-                foreach (Entity area in areas)
-                {
-                    PrefabRef prefabRef = EntityManager.GetComponentData<PrefabRef>(area);
-                    Entity prefab = prefabRef.m_Prefab;
-                    if (prefab == Entity.Null || !EntityManager.HasComponent<ExtractorAreaData>(prefab))
-                    {
-                        continue;
-                    }
-
-                    ExtractorAreaData extractor = EntityManager.GetComponentData<ExtractorAreaData>(prefab);
-                    Entity owner = EntityManager.HasComponent<Owner>(area)
-                        ? EntityManager.GetComponentData<Owner>(area).m_Owner
-                        : Entity.Null;
-                    int nodeCount = EntityManager.HasBuffer<Game.Areas.Node>(area) ? EntityManager.GetBuffer<Game.Areas.Node>(area).Length : 0;
-                    int subAreaCount = EntityManager.HasBuffer<Game.Areas.SubArea>(area) ? EntityManager.GetBuffer<Game.Areas.SubArea>(area).Length : 0;
-                    int renderBatch = EntityManager.HasComponent<RenderedAreaData>(prefab)
-                        ? EntityManager.GetComponentData<RenderedAreaData>(prefab).m_BatchIndex
-                        : -1;
-
-                    /* Mod.Log.InfoFormat(
-                        "Special-industry lot: operation={0}, entity={1}, owner={2}, prefab='{3}', mapFeature={4}, hasSurfaceData={5}, renderBatch={6}, nodeCount={7}, subAreaCount={8}",
-                        operationId,
-                        area,
-                        owner,
-                        m_PrefabSystem.GetPrefabName(prefab),
-                        extractor.m_MapFeature,
-                        EntityManager.HasComponent<SurfaceData>(prefab),
-                        renderBatch,
-                        nodeCount,
-                        subAreaCount); */
-
-                    if (!EntityManager.HasBuffer<Game.Areas.SubArea>(area))
-                    {
-                        continue;
-                    }
-
-                    DynamicBuffer<Game.Areas.SubArea> subAreas = EntityManager.GetBuffer<Game.Areas.SubArea>(area, true);
-                    for (int i = 0; i < subAreas.Length; i++)
-                    {
-                        Entity subArea = subAreas[i].m_Area;
-                        Entity subAreaPrefab = EntityManager.HasComponent<PrefabRef>(subArea)
-                            ? EntityManager.GetComponentData<PrefabRef>(subArea).m_Prefab
-                            : Entity.Null;
-                        string subAreaPrefabName = subAreaPrefab != Entity.Null
-                            ? m_PrefabSystem.GetPrefabName(subAreaPrefab)
-                            : "<no PrefabRef>";
-                        string areaType = subAreaPrefab != Entity.Null && EntityManager.HasComponent<AreaGeometryData>(subAreaPrefab)
-                            ? EntityManager.GetComponentData<AreaGeometryData>(subAreaPrefab).m_Type.ToString()
-                            : "<none>";
-                        int subAreaRenderBatch = subAreaPrefab != Entity.Null && EntityManager.HasComponent<RenderedAreaData>(subAreaPrefab)
-                            ? EntityManager.GetComponentData<RenderedAreaData>(subAreaPrefab).m_BatchIndex
-                            : -1;
-                        int runtimeBatch = EntityManager.HasComponent<Batch>(subArea)
-                            ? EntityManager.GetComponentData<Batch>(subArea).m_BatchIndex
-                            : -1;
-                        /* Mod.Log.InfoFormat(
-                            "Special-industry sub-area: operation={0}, lot={1}, index={2}, entity={3}, prefab='{4}', areaType={5}, hasSurface={6}, hasSurfaceData={7}, renderBatch={8}, runtimeBatch={9}",
-                            operationId,
-                            area,
-                            i,
-                            subArea,
-                            subAreaPrefabName,
-                            areaType,
-                            EntityManager.HasComponent<Game.Areas.Surface>(subArea),
-                            subAreaPrefab != Entity.Null && EntityManager.HasComponent<SurfaceData>(subAreaPrefab),
-                            subAreaRenderBatch,
-                            runtimeBatch); */
-
-                        LogSpecialIndustryPrefabChildren(operationId, area, subAreaPrefab, 1, new HashSet<Entity>());
-                        LogSpecialIndustryRuntimeChildren(operationId, area, subArea, 1, new HashSet<Entity>());
-                    }
-                }
-            }
-        }
-
-        private void LogSpecialIndustryPrefabChildren(long operationId, Entity lot, Entity prefab, int depth, HashSet<Entity> visited)
-        {
-            if (prefab == Entity.Null || depth > 4 || !visited.Add(prefab) || !EntityManager.HasBuffer<PrefabSubArea>(prefab))
-            {
-                return;
-            }
-
-            DynamicBuffer<PrefabSubArea> children = EntityManager.GetBuffer<PrefabSubArea>(prefab, true);
-            for (int i = 0; i < children.Length; i++)
-            {
-                Entity childPrefab = children[i].m_Prefab;
-                if (childPrefab == Entity.Null)
-                {
-                    continue;
-                }
-
-                int renderBatch = EntityManager.HasComponent<RenderedAreaData>(childPrefab)
-                    ? EntityManager.GetComponentData<RenderedAreaData>(childPrefab).m_BatchIndex
-                    : -1;
-                /* Mod.Log.InfoFormat(
-                    "Special-industry prefab child: operation={0}, lot={1}, depth={2}, parentPrefab='{3}', index={4}, prefab='{5}', hasSurfaceData={6}, hasExtractorAreaData={7}, hasAreaGeometryData={8}, renderBatch={9}, nestedSubAreas={10}",
-                    operationId,
-                    lot,
-                    depth,
-                    m_PrefabSystem.GetPrefabName(prefab),
-                    i,
-                    m_PrefabSystem.GetPrefabName(childPrefab),
-                    EntityManager.HasComponent<SurfaceData>(childPrefab),
-                    EntityManager.HasComponent<ExtractorAreaData>(childPrefab),
-                    EntityManager.HasComponent<AreaGeometryData>(childPrefab),
-                    renderBatch,
-                    EntityManager.HasBuffer<PrefabSubArea>(childPrefab) ? EntityManager.GetBuffer<PrefabSubArea>(childPrefab, true).Length : 0); */
-                LogSpecialIndustryPrefabChildren(operationId, lot, childPrefab, depth + 1, visited);
-            }
-        }
-
-        private void LogSpecialIndustryRuntimeChildren(long operationId, Entity lot, Entity area, int depth, HashSet<Entity> visited)
-        {
-            if (area == Entity.Null || depth > 4 || !visited.Add(area) || !EntityManager.HasBuffer<Game.Areas.SubArea>(area))
-            {
-                return;
-            }
-
-            DynamicBuffer<Game.Areas.SubArea> children = EntityManager.GetBuffer<Game.Areas.SubArea>(area, true);
-            for (int i = 0; i < children.Length; i++)
-            {
-                Entity childArea = children[i].m_Area;
-                if (childArea == Entity.Null)
-                {
-                    continue;
-                }
-
-                Entity childPrefab = EntityManager.HasComponent<PrefabRef>(childArea)
-                    ? EntityManager.GetComponentData<PrefabRef>(childArea).m_Prefab
-                    : Entity.Null;
-                int runtimeBatch = EntityManager.HasComponent<Batch>(childArea)
-                    ? EntityManager.GetComponentData<Batch>(childArea).m_BatchIndex
-                    : -1;
-                /* Mod.Log.InfoFormat(
-                    "Special-industry runtime child: operation={0}, lot={1}, depth={2}, parentArea={3}, index={4}, area={5}, prefab='{6}', hasSurface={7}, nestedSubAreas={8}, runtimeBatch={9}",
-                    operationId,
-                    lot,
-                    depth,
-                    area,
-                    i,
-                    childArea,
-                    childPrefab != Entity.Null ? m_PrefabSystem.GetPrefabName(childPrefab) : "<no PrefabRef>",
-                    EntityManager.HasComponent<Game.Areas.Surface>(childArea),
-                    EntityManager.HasBuffer<Game.Areas.SubArea>(childArea) ? EntityManager.GetBuffer<Game.Areas.SubArea>(childArea, true).Length : 0,
-                    runtimeBatch); */
-                LogSpecialIndustryRuntimeChildren(operationId, lot, childArea, depth + 1, visited);
-            }
-        }
-
-        private string GetAssetName(Entity buildingEntity)
-        {
-            if (buildingEntity == Entity.Null)
-            {
-                return "unowned/map surface area";
-            }
-
-            return EntityManager.HasComponent<PrefabRef>(buildingEntity)
-                ? m_PrefabSystem.GetPrefabName(EntityManager.GetComponentData<PrefabRef>(buildingEntity).m_Prefab) + " [buildingEntity=" + buildingEntity + "]"
-                : "building entity " + buildingEntity;
         }
 
         private static bool IsExcludedSurfaceName(string name)

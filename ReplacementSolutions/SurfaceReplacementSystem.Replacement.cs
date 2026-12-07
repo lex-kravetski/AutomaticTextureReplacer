@@ -317,22 +317,6 @@ namespace AutomaticTextureReplacer
                 EntityManager.AddComponent<Updated>(area);
             }
 
-            if (!m_TemporaryPreviewReplacementTraces.TryGetValue(area, out TemporaryPreviewReplacementTrace trace))
-            {
-                m_TemporaryPreviewReplacementTraces.Add(area, new TemporaryPreviewReplacementTrace
-                {
-                    InitialOwner = initialOwner,
-                    OriginalPrefab = sourcePrefab,
-                    TargetPrefab = targetPrefab,
-                    OriginalBatchIndex = originalBatchIndex,
-                    ReplacedAtFrame = UnityEngine.Time.frameCount,
-                });
-            }
-            else
-            {
-                trace.TargetPrefab = targetPrefab;
-            }
-
             /* Mod.Log.InfoFormat(
                 "Temporary construction surface replaced after old batch release: area={0}, source='{1}', target='{2}', oldBatch={3}",
                 area,
@@ -442,6 +426,7 @@ namespace AutomaticTextureReplacer
             // Keep the target prefab's geometric expand amount. Copying the source
             // amount can make mod textures extend past the road-facing edge; the
             // per-area Expand buffer already carries the contour adjustments.
+            m_AreaChangesThisFrame++;
             CopyReplacementDecalLayerMask(sourcePrefab, targetPrefab);
             QueueBatchDiagnostic(area, sourcePrefab, targetPrefab, sourceName, targetName);
         }
@@ -920,17 +905,16 @@ namespace AutomaticTextureReplacer
                 return;
             }
 
-            /* Mod.Log.InfoFormat(
-                "Revert All prefab updates applied: applied={0}, missing={1}; rebuilding area render batches",
-                applied,
-                missing); */
-            RebuildAreaBatchCaches();
+            // Revert All sets each area's PrefabRef back to its default and
+            // flags it Updated, exactly like a forward replacement. The game's
+            // AreaBatchSystem releases the old allocation and re-derives the
+            // batch index from the restored PrefabRef on its own, so no global
+            // rebuild is needed here either.
             m_PendingRevertChanges.Clear();
         }
 
         private void ProcessReplacement(ReplacementRequest request)
         {
-            long operationId = ++m_NextOperationId;
             bool replaceSingleRule = !string.IsNullOrWhiteSpace(request.RuleId);
             int selectedRuleId = 0;
             if (replaceSingleRule && !int.TryParse(request.RuleId, out selectedRuleId))
@@ -1028,8 +1012,6 @@ namespace AutomaticTextureReplacer
                 m_SpecialIndustryAreaQuery.CalculateEntityCount(),
                 surfaceEntitiesById.Count); */
 
-            LogSpecialIndustryAreaInventory(operationId);
-
             foreach (SurfaceReplacementRule rule in rules)
             {
                 if (rule == null)
@@ -1105,9 +1087,7 @@ namespace AutomaticTextureReplacer
             string replacementScope = Mod.Settings?.ReplacementScope ?? "assets";
             bool includeAssets = replacementScope == "assets" || replacementScope == "all";
             bool includeManualAreas = replacementScope == "hand-drawn-surfaces" || replacementScope == "all";
-            HashSet<string> scannedAssets = new HashSet<string>(StringComparer.Ordinal);
             HashSet<Entity> scheduledAreas = new HashSet<Entity>();
-            Dictionary<string, List<string>> surfacesByAsset = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             using (NativeArray<Entity> areaEntities = m_SurfaceAreaQuery.ToEntityArray(Allocator.Temp))
             {
                 foreach (Entity areaEntity in areaEntities)
@@ -1133,20 +1113,6 @@ namespace AutomaticTextureReplacer
                         continue;
                     }
 
-                    string assetName = buildingEntity != Entity.Null
-                        ? GetAssetName(buildingEntity)
-                        : GetAssetName(Entity.Null);
-                    scannedAssets.Add(assetName);
-                    string surfaceName = surfaceIdsByEntity.TryGetValue(prefabRef.m_Prefab, out string detectedSurfaceId)
-                        ? GetSurfaceDisplayName(detectedSurfaceId, surfaceEntitiesById)
-                        : m_PrefabSystem.GetPrefabName(prefabRef.m_Prefab) + " [unresolved prefab entity=" + prefabRef.m_Prefab + "]";
-                    if (!surfacesByAsset.TryGetValue(assetName, out List<string> assetSurfaces))
-                    {
-                        assetSurfaces = new List<string>();
-                        surfacesByAsset.Add(assetName, assetSurfaces);
-                    }
-                    assetSurfaces.Add("areaEntity=" + areaEntity + ", surfaceEntity=" + prefabRef.m_Prefab + ", surface='" + surfaceName + "'");
-
                     if (!surfaceIdsByEntity.TryGetValue(prefabRef.m_Prefab, out string sourceId))
                     {
                         unmatched++;
@@ -1171,7 +1137,6 @@ namespace AutomaticTextureReplacer
                     }
 
                     Entity replacement = targets[random.Next(targets.Count)];
-                    LogSurfaceGeometry("button-before", areaEntity, prefabRef.m_Prefab);
                     Entity ownerEntity = EntityManager.HasComponent<Owner>(areaEntity)
                         ? EntityManager.GetComponentData<Owner>(areaEntity).m_Owner
                         : Entity.Null;
@@ -1194,15 +1159,6 @@ namespace AutomaticTextureReplacer
                         m_PrefabSystem.GetPrefabName(replacement),
                         targets.Count); */
                 }
-            }
-
-            foreach (KeyValuePair<string, List<string>> asset in surfacesByAsset)
-            {
-                /* Mod.Log.InfoFormat(
-                    "Surface inventory before replacement: asset='{0}', areaCount={1}, surfaces=[{2}]",
-                    asset.Key,
-                    asset.Value.Count,
-                    string.Join("; ", asset.Value)); */
             }
 
             /* Mod.Log.InfoFormat(

@@ -5,3 +5,5 @@
 .vscode/.ropeproject/
 *.user
 *.suo
+
+_decomp/

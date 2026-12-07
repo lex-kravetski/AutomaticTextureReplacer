@@ -281,7 +281,6 @@ namespace AutomaticTextureReplacer
                     if (!rules.TryChooseSurfaceReplacement(source, out Entity target))
                         continue;
 
-                    LogSurfaceGeometry("construction-before", area, source);
                     ApplySurfacePrefabReplacement(
                         area,
                         source,
@@ -356,131 +355,6 @@ namespace AutomaticTextureReplacer
                         staleAreas,
                         string.Join(", ", staleAreaSamples)); */
                 }
-            }
-        }
-
-        private void TraceTemporaryPreviewReplacementLifetimes()
-        {
-            if (m_TemporaryPreviewReplacementTraces.Count == 0)
-            {
-                return;
-            }
-
-            int frame = UnityEngine.Time.frameCount;
-            if (frame % 30 != 0)
-            {
-                return;
-            }
-
-            List<Entity> completed = null;
-            foreach (KeyValuePair<Entity, TemporaryPreviewReplacementTrace> pair in m_TemporaryPreviewReplacementTraces)
-            {
-                Entity area = pair.Key;
-                TemporaryPreviewReplacementTrace trace = pair.Value;
-                if (!EntityManager.Exists(area))
-                {
-                    /* Mod.Log.InfoFormat(
-                        "Temporary preview surface entity was destroyed after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', framesAlive={4}",
-                        area,
-                        trace.InitialOwner,
-                        GetPrefabNameSafe(trace.OriginalPrefab),
-                        GetPrefabNameSafe(trace.TargetPrefab),
-                        frame - trace.ReplacedAtFrame); */
-                    (completed ?? (completed = new List<Entity>())).Add(area);
-                    continue;
-                }
-
-                if (EntityManager.HasComponent<Deleted>(area))
-                {
-                    /* Mod.Log.InfoFormat(
-                        "Temporary preview surface entity entered Deleted state after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', framesAlive={4}",
-                        area,
-                        trace.InitialOwner,
-                        GetPrefabNameSafe(trace.OriginalPrefab),
-                        GetPrefabNameSafe(trace.TargetPrefab),
-                        frame - trace.ReplacedAtFrame); */
-                    (completed ?? (completed = new List<Entity>())).Add(area);
-                    continue;
-                }
-
-                if (!EntityManager.HasComponent<Temp>(area))
-                {
-                    /* Mod.Log.InfoFormat(
-                        "Temporary preview surface became non-temporary after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', framesAlive={4}",
-                        area,
-                        trace.InitialOwner,
-                        GetPrefabNameSafe(trace.OriginalPrefab),
-                        GetPrefabNameSafe(trace.TargetPrefab),
-                        frame - trace.ReplacedAtFrame); */
-                    (completed ?? (completed = new List<Entity>())).Add(area);
-                    continue;
-                }
-
-                Temp temp = EntityManager.GetComponentData<Temp>(area);
-                if ((temp.m_Flags & (TempFlags.Delete | TempFlags.Hidden)) != 0 && !trace.CleanupFlagsLogged)
-                {
-                    /* Mod.Log.InfoFormat(
-                        "Temporary preview surface received cleanup flags after replacement: area={0}, ownerAtReplacement={1}, source='{2}', target='{3}', tempFlags={4}, framesAlive={5}",
-                        area,
-                        trace.InitialOwner,
-                        GetPrefabNameSafe(trace.OriginalPrefab),
-                        GetPrefabNameSafe(trace.TargetPrefab),
-                        temp.m_Flags,
-                        frame - trace.ReplacedAtFrame); */
-                    trace.CleanupFlagsLogged = true;
-                }
-
-                int framesAlive = frame - trace.ReplacedAtFrame;
-                if (framesAlive < 300 || trace.LongLivedWarningLogged)
-                {
-                    continue;
-                }
-
-                Entity currentPrefab = EntityManager.HasComponent<PrefabRef>(area)
-                    ? EntityManager.GetComponentData<PrefabRef>(area).m_Prefab
-                    : Entity.Null;
-                Entity currentOwner = EntityManager.HasComponent<Owner>(area)
-                    ? EntityManager.GetComponentData<Owner>(area).m_Owner
-                    : Entity.Null;
-                bool hasBatch = EntityManager.HasComponent<Batch>(area);
-                int batchIndex = hasBatch ? EntityManager.GetComponentData<Batch>(area).m_BatchIndex : -1;
-                /* Mod.Log.WarnFormat(
-                    "Temporary preview surface is still alive 300 frames after replacement: area={0}, ownerAtReplacement={1}, currentOwner={2}, originalBatch={3}, currentBatch={4}, source='{5}', target='{6}', currentPrefab='{7}', tempFlags={8}",
-                    area,
-                    trace.InitialOwner,
-                    currentOwner,
-                    trace.OriginalBatchIndex,
-                    batchIndex,
-                    GetPrefabNameSafe(trace.OriginalPrefab),
-                    GetPrefabNameSafe(trace.TargetPrefab),
-                    GetPrefabNameSafe(currentPrefab),
-                    temp.m_Flags); */
-                trace.LongLivedWarningLogged = true;
-            }
-
-            if (completed != null)
-            {
-                foreach (Entity area in completed)
-                {
-                    m_TemporaryPreviewReplacementTraces.Remove(area);
-                }
-            }
-        }
-
-        private string GetPrefabNameSafe(Entity prefab)
-        {
-            if (prefab == Entity.Null || !EntityManager.Exists(prefab))
-            {
-                return "<missing>";
-            }
-
-            try
-            {
-                return m_PrefabSystem.GetPrefabName(prefab);
-            }
-            catch
-            {
-                return "<unavailable>";
             }
         }
 
