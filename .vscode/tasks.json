@@ -1,29 +1,67 @@
 {
-  "version": "2.0.0",
-  "tasks": [
-    {
-      "label": "Paradox Mods: Publish new mod",
-      "type": "process",
-      "command": "dotnet",
-      "args": ["publish", "${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj", "--configuration", "Release", "-p:ModPublisherCommand=Publish"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "problemMatcher": "$msCompile"
-    },
-    {
-      "label": "Paradox Mods: Publish new version",
-      "type": "process",
-      "command": "dotnet",
-      "args": ["publish", "${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj", "--configuration", "Release", "-p:ModPublisherCommand=NewVersion"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "problemMatcher": "$msCompile"
-    },
-    {
-      "label": "Paradox Mods: Update listing only",
-      "type": "process",
-      "command": "dotnet",
-      "args": ["publish", "${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj", "--configuration", "Release", "-p:ModPublisherCommand=Update"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "problemMatcher": "$msCompile"
-    }
-  ]
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Paradox Mods: Publish new mod",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"publish",
+				"${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj",
+				"--configuration",
+				"Release",
+				"-p:ModPublisherCommand=Publish"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": "$msCompile"
+		},
+		{
+			"label": "Paradox Mods: Publish new version",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"publish",
+				"${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj",
+				"--configuration",
+				"Release",
+				"-p:ModPublisherCommand=NewVersion"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": "$msCompile"
+		},
+		{
+			"label": "Paradox Mods: Update listing only",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"publish",
+				"${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj",
+				"--configuration",
+				"Release",
+				"-p:ModPublisherCommand=Update"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": "$msCompile"
+		},
+		{
+			"label": "Build mod (Release)",
+			"type": "shell",
+			"command": "dotnet",
+			"args": [
+				"build",
+				"${workspaceFolder}/ReplacementSolutions/ReplacementSolutions.csproj",
+				"-c",
+				"Release",
+				"-p:CustomAfterMicrosoftCommonTargets=",
+				"-p:CustomAfterMicrosoftCommonCrossTargetingTargets="
+			],
+			"group": "build"
+		}
+	]
 }
