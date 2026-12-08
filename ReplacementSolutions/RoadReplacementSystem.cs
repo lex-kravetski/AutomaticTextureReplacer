@@ -3622,6 +3622,16 @@ namespace AutomaticTextureReplacer
             return hasColor && hasNormal && hasMask;
         }
 
+        // A _BaseColorMap/_NormalMap/_MaskMap texture is a shared atlas when it is the
+        // RoadEU atlas or the ConcreteSidewalk map. Both are sampled by the sidewalk,
+        // curb and median UV regions, so they must not be overwritten by a single region.
+        private static bool IsSharedRoadAtlasTexture(TextureAsset texture)
+        {
+            if (texture == null || string.IsNullOrEmpty(texture.name)) return false;
+            return texture.name.StartsWith("RoadEU_", StringComparison.OrdinalIgnoreCase) ||
+                texture.name.StartsWith("ConcreteSidewalk_", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsRoadGravelMaterial(Material material, SurfaceAsset surface)
         {
             return IsStandaloneRoadMaterial(material, surface, "Gravel_",
@@ -4268,6 +4278,16 @@ namespace AutomaticTextureReplacer
         {
             textures.TryGetValue(property, out TextureAsset original);
             if (original == null) return;
+            // The roadway region owns the worldspace slots for the carriageway. Its direct
+            // _BaseColorMap/_NormalMap/_MaskMap aliases exist only for plain carriageway tiles
+            // (GravelLane/Asphalt). When those slots instead hold the shared RoadEU or
+            // ConcreteSidewalk atlas, that atlas is sampled by the sidewalk, curb and median UV
+            // regions, so writing the roadway texture into it makes the carriageway bleed over
+            // the sidewalk and median. Leave the shared atlas to the dedicated atlas path.
+            if (regionId == "roadway" &&
+                (property == "_BaseColorMap" || property == "_NormalMap" || property == "_MaskMap") &&
+                IsSharedRoadAtlasTexture(original))
+                return;
             if (regionId == "bike" && !original.name.StartsWith("BikeConcrete_", StringComparison.OrdinalIgnoreCase) &&
                 !original.name.StartsWith("BikeLane150cm_", StringComparison.OrdinalIgnoreCase)) return;
             if (regionId == "tram" && !property.StartsWith("_Worldspace", StringComparison.Ordinal) &&
