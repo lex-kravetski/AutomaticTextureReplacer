@@ -686,7 +686,7 @@ namespace AutomaticTextureReplacer
 
         protected override void OnUpdate()
         {
-            Mod.TimeSystem("RoadReplacementSystem", OnUpdateImpl);
+            OnUpdateImpl();
         }
 
         private void OnUpdateImpl()

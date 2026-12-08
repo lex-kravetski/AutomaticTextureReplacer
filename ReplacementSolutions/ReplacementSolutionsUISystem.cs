@@ -399,7 +399,7 @@ namespace AutomaticTextureReplacer
 
         protected override void OnUpdate()
         {
-            Mod.TimeSystem("ReplacementSolutionsUISystem", OnUpdateImpl);
+            OnUpdateImpl();
         }
 
         private void OnUpdateImpl()

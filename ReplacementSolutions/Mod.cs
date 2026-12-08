@@ -106,30 +106,6 @@ namespace AutomaticTextureReplacer
             return logger;
         }
 
-        // Shared main-thread stopwatch used to attribute frame stalls to a
-        // specific mod system. Only one system's OnUpdate runs at a time, so a
-        // single static instance is safe. Logs any system whose OnUpdate blocks
-        // the main thread longer than the threshold.
-        private static readonly System.Diagnostics.Stopwatch s_SystemWatch = new System.Diagnostics.Stopwatch();
-        private const double k_SystemOnUpdateLogThresholdMs = 50.0;
-
-        internal static void TimeSystem(string systemName, Action body)
-        {
-            s_SystemWatch.Restart();
-            try
-            {
-                body();
-            }
-            finally
-            {
-                double elapsedMs = s_SystemWatch.Elapsed.TotalMilliseconds;
-                if (elapsedMs >= k_SystemOnUpdateLogThresholdMs)
-                {
-                    Log.WarnFormat("System {0} OnUpdate took {1} ms", systemName, elapsedMs.ToString("F1"));
-                }
-            }
-        }
-
         private static bool MigrateLegacySettingsFile()
         {
             string settingsDirectory = Path.Combine(
