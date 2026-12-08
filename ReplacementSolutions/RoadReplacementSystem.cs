@@ -5196,20 +5196,6 @@ namespace AutomaticTextureReplacer
                         sourceUvScale, uvScaleMultiplier, coefficient, tileWidth, tileHeight,
                         tileWidth / tileSize.x, destinationTemplate?.shader?.name ?? "<none>",
                         GetMaterialTextureScale(destinationTemplate, destinationProperty)); */ { }
-                if (destinationProperty == "_WorldspaceAlbedo")
-                {
-                    float sourceWhRatio = sourceTexture.width /
-                        (float)Mathf.Max(1, sourceTexture.height);
-                    /* Mod.Log.InfoFormat(
-                        "Road worldspace tiling calculation: ruleId={0}, region='{1}', source={2}x{3}, target={4}x{5}, scaleType={6}, calibrationUvScale={7}, uvScale={8}, uvScaleMultiplier={9:F6}, appliedUvScaleMultiplier={10:F6}, coefficient={11:F6}, effectiveScaleMultiplier={12:F6}, destinationWidthBasis={13}, sourceWHRatio={14:F6}, tileWidth=targetWidth*effectiveScaleMultiplier={15:F2}, tileHeight=tileWidth/sourceWHRatio={16:F2}, repeats={17}x{18}",
-                        ruleId, region, sourceTexture.width, sourceTexture.height,
-                        destinationTexture.width, destinationTexture.height, scaleType, calibrationUvScale,
-                        sourceUvScale, uvScaleMultiplier, appliedUvScaleMultiplier, coefficient, tileScaleMultiplier,
-                        destinationTexture.width, sourceWhRatio,
-                        tileWidth, tileHeight,
-                        Mathf.Max(1, Mathf.CeilToInt(destinationTexture.width / tileWidth)),
-                        Mathf.Max(1, Mathf.CeilToInt(destinationTexture.height / tileHeight))); */;
-                }
 
                 GL.PushMatrix();
                 GL.LoadPixelMatrix(0f, destinationTexture.width, 0f, destinationTexture.height);

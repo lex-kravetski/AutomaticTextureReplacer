@@ -76,6 +76,7 @@ namespace AutomaticTextureReplacer
         private ValueBinding<string> m_SurfaceScaleSurfaceId;
         private ValueBinding<string> m_SurfaceScaleSurfaceName;
         private ValueBinding<int> m_SurfaceScaleHundredths;
+        private ValueBinding<float> m_SurfaceScaleDefault;
         private ValueBinding<float> m_SurfaceEdgeFadePercent;
         private ValueBinding<float> m_SurfaceEdgeFadeEndPercent;
         private ValueBinding<float> m_SurfaceEdgeNoisePercent;
@@ -310,6 +311,7 @@ namespace AutomaticTextureReplacer
             AddBinding(m_SurfaceScaleSurfaceId = new ValueBinding<string>("replacementsolutions", "surfaceScaleSurfaceId", ""));
             AddBinding(m_SurfaceScaleSurfaceName = new ValueBinding<string>("replacementsolutions", "surfaceScaleSurfaceName", ""));
             AddBinding(m_SurfaceScaleHundredths = new ValueBinding<int>("replacementsolutions", "surfaceScaleHundredths", 100));
+            AddBinding(m_SurfaceScaleDefault = new ValueBinding<float>("replacementsolutions", "surfaceScaleDefault", 1f));
             AddBinding(m_SurfaceEdgeFadePercent = new ValueBinding<float>("replacementsolutions", "surfaceEdgeFadePercent", 0f));
             AddBinding(m_SurfaceEdgeFadeEndPercent = new ValueBinding<float>("replacementsolutions", "surfaceEdgeFadeEndPercent", 0f));
             AddBinding(m_SurfaceEdgeNoisePercent = new ValueBinding<float>("replacementsolutions", "surfaceEdgeNoisePercent", 0f));

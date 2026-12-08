@@ -290,6 +290,7 @@ namespace AutomaticTextureReplacer
             m_SurfaceScaleSurfaceName.Update(GetMenuDisplayName(prefab) ?? surfaceId);
             m_SurfaceScaleEditorOrigin.Update(origin);
             m_SurfaceScaleHundredths.Update(Mathf.RoundToInt(m_ActiveSurfaceScaleCurrent * 100f));
+            m_SurfaceScaleDefault.Update(m_ActiveSurfaceScaleDefault);
             m_SurfaceEdgeFadePercent.Update(m_ActiveSurfaceEdgeFadeCurrent);
             m_SurfaceEdgeFadeEndPercent.Update(m_ActiveSurfaceEdgeFadeEndCurrent);
             m_SurfaceEdgeNoisePercent.Update(m_ActiveSurfaceEdgeNoiseCurrent);
@@ -685,6 +686,22 @@ namespace AutomaticTextureReplacer
                 : s_WorldspaceUvScaleProperty;
             if (uvScaleProperty == 0)
                 uvScaleProperty = s_WorldspaceUvScaleProperty;
+
+            // For OverrideMaterial surfaces the game rebuilds the batch
+            // material with colossal_UVScale taken from RenderedArea.m_UVScale
+            // (AreaBatchSystem sets it only under that version), so the
+            // template material's own colossal_UVScale is stale and must not
+            // be read - it can differ by an order of magnitude (e.g. DiZhuan10:
+            // material 0.1 vs m_UVScale 0.8, which made replacements ~10x too
+            // large). m_UVScale is the value that actually tiles the surface.
+            if (renderedArea != null &&
+                renderedArea.m_Version == RenderedArea.Version.OverrideMaterial &&
+                Mathf.Abs(renderedArea.m_UVScale) > 0.0001f)
+            {
+                uvScale = renderedArea.m_UVScale;
+                source = "RenderedArea.m_UVScale (OverrideMaterial)";
+                return true;
+            }
 
             // Existing surfaces render from their instance batch, and Apply
             // updates that same batch below. Read it first so the dialog uses

@@ -399,12 +399,10 @@ namespace AutomaticTextureReplacer
             // combination that can make the result appear nearly black.
             /* CaptureOptionalMaterialFloat(parameters, material, "_WorldspaceUVScale"); */
             float textureUvScale = Mathf.Abs(renderedArea.m_UVScale);
-            string scaleSource = "RenderedArea.m_UVScale";
             if (TryReadSurfaceUvScale(surfaceInfo.Entity, renderedArea,
-                    out float liveUvScale, out string liveScaleSource))
+                    out float liveUvScale, out string _))
             {
                 textureUvScale = Mathf.Abs(liveUvScale);
-                scaleSource = liveScaleSource;
             }
             if (textureUvScale <= 0.0001f) textureUvScale = 1f;
             string surfaceId = surfaceInfo.Prefab.GetPrefabID().ToString();
@@ -417,13 +415,6 @@ namespace AutomaticTextureReplacer
             // The generated road material and the tiling calculation must use
             // the same scale that controls the visible source surface.
             /* parameters.Floats["_WorldspaceUVScale"] = textureUvScale; */
-            /* Mod.Log.InfoFormat(
-                "Road source scale captured: surface='{0}', defaultUvScale={1}, uvScale={2}, source='{3}', renderedAreaUvScale={4}",
-                surfaceInfo.Prefab.name,
-                defaultUvScale,
-                textureUvScale,
-                scaleSource ?? "<none>",
-                renderedArea.m_UVScale); */
             return parameters;
         }
 

@@ -167,6 +167,7 @@ const register = (moduleRegistry) => {
   const surfaceScaleSurfaceId$ = bindValue("replacementsolutions", "surfaceScaleSurfaceId", "");
   const surfaceScaleSurfaceName$ = bindValue("replacementsolutions", "surfaceScaleSurfaceName", "");
   const surfaceScaleHundredths$ = bindValue("replacementsolutions", "surfaceScaleHundredths", 100);
+  const surfaceScaleDefault$ = bindValue("replacementsolutions", "surfaceScaleDefault", 1);
   const surfaceEdgeFadePercent$ = bindValue("replacementsolutions", "surfaceEdgeFadePercent", 0);
   const surfaceEdgeFadeEndPercent$ = bindValue("replacementsolutions", "surfaceEdgeFadeEndPercent", 0);
   const surfaceEdgeNoisePercent$ = bindValue("replacementsolutions", "surfaceEdgeNoisePercent", 0);
@@ -1494,6 +1495,7 @@ const register = (moduleRegistry) => {
     const surfaceId = useValue(surfaceScaleSurfaceId$);
     const surfaceName = useValue(surfaceScaleSurfaceName$);
     const hundredths = useValue(surfaceScaleHundredths$);
+    const scaleDefault = useValue(surfaceScaleDefault$);
     const edgeFadePercent = useValue(surfaceEdgeFadePercent$);
     const edgeNoisePercent = useValue(surfaceEdgeNoisePercent$);
     const edgeNoiseScale = useValue(surfaceEdgeNoiseScale$);
@@ -1536,8 +1538,9 @@ const register = (moduleRegistry) => {
       onChange(numericPosition);
     };
     const resetScaleSlider = () => {
-      setSliderPosition(1);
-      onChange(1);
+      const value = Number.isFinite(Number(scaleDefault)) ? Math.max(1, Math.min(50, Number(scaleDefault))) : 1;
+      setSliderPosition(value);
+      onChange(value);
     };
     const onEdgeFadeChange = (...args) => {
       const rawValue = readSliderNumber(...args);
