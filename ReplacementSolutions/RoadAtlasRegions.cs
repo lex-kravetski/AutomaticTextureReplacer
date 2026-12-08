@@ -312,18 +312,21 @@ namespace AutomaticTextureReplacer
         {
             TallinnSurface[0],
             RoadEu.First(region => region.Id == "gravel"),
-            BicyclePath[0],
             TiledRoad[0],
-            RoadEu.First(region => region.Id == "roadway"),
             RoadEu.First(region => region.Id == "inner-curb"),
+            BicyclePath[0],
+            RoadEu.First(region => region.Id == "roadway"),
         };
 
         // A pedestrian street has the same replaceable road parts as a normal
         // road. TiledRoad and TiledMedian are included as pedestrian-street
         // surfaces.
         public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianStreetRegions =
-            SelectableRoadRegions().Where(region => region.Id != "gravel" && region.Id != "ruts" && region.Id != "bike")
-                .Concat(TiledMedian).Concat(TiledTransitionAtlas).ToList();
+            new[] { "roadway", "tiled", "sidewalk", "inner-curb", "grass", "median", "tiled-median",
+                    "tiled-transition-median-end", "tiled-transition-roadway" }
+                .Select(FindRegion)
+                .Where(region => region != null)
+                .ToList();
 
         public static IEnumerable<RoadAtlasRegion> RegionsForCatalog(string catalogId)
         {
@@ -350,7 +353,7 @@ namespace AutomaticTextureReplacer
 
         public static IEnumerable<RoadAtlasRegion> SelectableRoadRegions()
         {
-            string[] order = { "roadway", "tiled", "sidewalk", "grass", "bike", "inner-curb", "median", "gravel", "ruts" };
+            string[] order = { "roadway", "sidewalk", "inner-curb", "grass", "bike", "tiled", "median", "gravel", "ruts" };
             foreach (string id in order)
             {
                 RoadAtlasRegion region = FindRegion(id);
