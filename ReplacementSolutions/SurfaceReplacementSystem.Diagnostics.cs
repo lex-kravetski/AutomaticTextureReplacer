@@ -277,9 +277,9 @@ namespace AutomaticTextureReplacer
             // self-heals without it.
             if (rebuildAreaBatchCaches)
             {
-                Mod.Log.InfoFormat(
+                /* Mod.Log.InfoFormat(
                     "AreaBatchSystem global rebuild suppressed (game self-heals via Updated areas); pendingDiagnostics={0}",
-                    m_PendingBatchDiagnostics.Count);
+                    m_PendingBatchDiagnostics.Count); */
             }
         }
 

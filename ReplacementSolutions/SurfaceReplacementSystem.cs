@@ -589,14 +589,14 @@ namespace AutomaticTextureReplacer
                 double frameGapMs = nowMs - m_LastOnUpdateTimestamp;
                 if (frameGapMs >= k_FrameHitchLogThresholdMs)
                 {
-                    Mod.Log.WarnFormat(
+                    /* Mod.Log.WarnFormat(
                         "Frame hitch: {0} ms between OnUpdate calls; our OnUpdate took {1} ms and changed {2} area prefab(s) last frame; GC since last frame gen0={3} gen1={4} gen2={5} (stall likely outside this system)",
                         frameGapMs.ToString("F0"),
                         m_LastOwnUpdateMs.ToString("F0"),
                         m_AreaChangesLastFrame,
                         gen0 - m_LastGen0Collections,
                         gen1 - m_LastGen1Collections,
-                        gen2 - m_LastGen2Collections);
+                        gen2 - m_LastGen2Collections); */
                 }
             }
             m_LastOnUpdateTimestamp = nowMs;
@@ -620,7 +620,7 @@ namespace AutomaticTextureReplacer
                 }
                 if (elapsed >= k_SectionLogThresholdMs)
                 {
-                    Mod.Log.WarnFormat("OnUpdate section '{0}' took {1} ms", name, elapsed.ToString("F0"));
+                    /* Mod.Log.WarnFormat("OnUpdate section '{0}' took {1} ms", name, elapsed.ToString("F0")); */
                 }
             }
 
@@ -691,11 +691,11 @@ namespace AutomaticTextureReplacer
             m_AreaChangesThisFrame = 0;
             if (m_LastOwnUpdateMs >= k_OwnUpdateLogThresholdMs)
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "SurfaceReplacementSystem.OnUpdate took {0} ms; slowest section '{1}' {2} ms",
                     m_LastOwnUpdateMs.ToString("F0"),
                     slowestSection,
-                    slowestSectionMs.ToString("F0"));
+                    slowestSectionMs.ToString("F0")); */
             }
         }
 

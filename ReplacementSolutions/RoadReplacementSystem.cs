@@ -101,6 +101,7 @@ namespace AutomaticTextureReplacer
             public readonly HashSet<string> PreparedSourceRoads = new HashSet<string>(StringComparer.Ordinal);
             public readonly Dictionary<Entity, Entity> RoadSources = new Dictionary<Entity, Entity>();
             public readonly Dictionary<string, SurfaceAsset> Materials = new Dictionary<string, SurfaceAsset>(StringComparer.Ordinal);
+            public readonly Dictionary<string, NetSurfacePrefab> SurfacePrefabs = new Dictionary<string, NetSurfacePrefab>(StringComparer.Ordinal);
             public readonly Dictionary<string, TextureAsset> CapturedTextures = new Dictionary<string, TextureAsset>(StringComparer.Ordinal);
             public readonly Dictionary<string, string[]> PieceAreas = new Dictionary<string, string[]>(StringComparer.Ordinal);
             public readonly List<PrefabBase> RegisteredPrefabs = new List<PrefabBase>();
@@ -471,10 +472,10 @@ namespace AutomaticTextureReplacer
             double elapsedMs = watch.Elapsed.TotalMilliseconds;
             if (elapsedMs >= 15.0)
             {
-                Mod.Log.WarnFormat(
+                /* Mod.Log.WarnFormat(
                     "PatchTransitionLanes took {0} ms (runs in PreCulling, twice per frame); changedLanes={1}",
                     elapsedMs.ToString("F1"),
-                    result);
+                    result); */
             }
             return result;
         }
@@ -2973,15 +2974,21 @@ namespace AutomaticTextureReplacer
         /// the pedestrian node.
         ///
         /// FindSurfaceType has a fast path: when the prefab declares a NetSurface component it
-        /// returns that surface directly and never runs the GUID scan. Attach that component,
-        /// pointing at the same NetSurfacePrefab the source road resolves to, so the replacement
-        /// keeps the source surface type. NetSurface is an authoring-only marker (its
-        /// GetPrefabComponents/GetArchetypeComponents are empty) and is read by the game only in
-        /// FindSurfaceType, so adding it has no other side effects.
+        /// returns that surface directly and never runs the GUID scan. Attach that component so the
+        /// replacement keeps a surface type. It must not point at the source NetSurfacePrefab,
+        /// though: at a junction between two different surfaces (asphalt road meeting a gravel road)
+        /// the game blends the losing arm's node slice toward the winning arm's surface by copying
+        /// the winner NetSurfacePrefab.m_Surfaces[0] world-space textures into the slice
+        /// (CompositionRenderer.AddSurfaceBlend). Pointing at the source prefab would inject the
+        /// original, un-replaced textures and undo the replacement over the blend region. Instead
+        /// attach a replacement NetSurfacePrefab whose m_Surfaces[0] is the replaced SurfaceAsset, so
+        /// the blend injects the replaced textures. When both arms share a surface the game skips the
+        /// blend entirely, so this only matters for mixed junctions.
         /// </summary>
-        private void TryAttachReplacementSurfaceType(NetGeometryPrefab clone, NetGeometryPrefab source)
+        private void TryAttachReplacementSurfaceType(int ruleId, RulePrefabCache cache,
+            NetGeometryPrefab clone, NetGeometryPrefab source, ReplacementTiming timing)
         {
-            if (clone == null || source == null)
+            if (clone == null || source == null || cache == null)
                 return;
 
             if (!m_PrefabSystem.TryGetEntity(source, out Entity sourceEntity) || !EntityManager.Exists(sourceEntity))
@@ -2998,8 +3005,78 @@ namespace AutomaticTextureReplacer
                 surfacePrefab == null)
                 return;
 
+            NetSurfacePrefab replacementSurfacePrefab =
+                GetOrCreateReplacementSurfacePrefab(ruleId, cache, surfacePrefab, timing);
+
             NetSurface netSurface = clone.AddOrGetComponent<NetSurface>();
-            netSurface.m_Surface = surfacePrefab;
+            netSurface.m_Surface = replacementSurfacePrefab ?? surfacePrefab;
+        }
+
+        /// <summary>
+        /// Builds (once per source surface prefab) a NetSurfacePrefab clone whose m_Surfaces[0] is
+        /// the mod's replaced SurfaceAsset for the source surface. The game only reads
+        /// m_Surfaces[0] when blending a losing junction arm toward this surface, so replacing just
+        /// that entry makes the blend inject replaced textures. Returns null when the source surface
+        /// is not a replaceable road surface (or the replacement could not be built), in which case
+        /// the caller keeps the original surface prefab.
+        /// </summary>
+        private NetSurfacePrefab GetOrCreateReplacementSurfacePrefab(int ruleId, RulePrefabCache cache,
+            NetSurfacePrefab source, ReplacementTiming timing)
+        {
+            if (source == null)
+                return null;
+
+            string cacheKey = source.GetPrefabID().ToString();
+            if (cache.SurfacePrefabs.TryGetValue(cacheKey, out NetSurfacePrefab cachedSurfacePrefab) &&
+                cachedSurfacePrefab != null)
+                return cachedSurfacePrefab;
+
+            SurfaceAsset sourceSurfaceAsset = source.m_Surfaces != null && source.m_Surfaces.Length > 0
+                ? source.m_Surfaces[0]
+                : null;
+            if (sourceSurfaceAsset == null)
+                return null;
+
+            List<string> regionIds = GetRoadTextureRegions(null, 0, sourceSurfaceAsset, false, null, false);
+            if (regionIds == null || regionIds.Count == 0)
+                return null;
+
+            SurfaceAsset replacementSurfaceAsset =
+                GetOrCreateReplacementMaterial(ruleId, cache, sourceSurfaceAsset, regionIds);
+            if (replacementSurfaceAsset == null || replacementSurfaceAsset == sourceSurfaceAsset)
+                return null;
+
+            string cloneName = BuildReplacementPrefabName(source.name, ruleId, cache, "NetSurfacePrefab", cacheKey);
+            Stopwatch cloneTimer = Stopwatch.StartNew();
+            NetSurfacePrefab cloneSurfacePrefab = ClonePrefabWithoutUiObject(source, cloneName, timing);
+            cloneTimer.Stop();
+            timing.PrefabCloneMilliseconds += cloneTimer.Elapsed.TotalMilliseconds;
+            if (cloneSurfacePrefab == null)
+                return null;
+
+            cloneSurfacePrefab.m_Surfaces = new[] { new AssetReference<SurfaceAsset>(replacementSurfaceAsset.id) };
+            // The JSON clone round-trip does not reliably restore references to
+            // other prefabs, so copy the connection and override links straight
+            // from the source. They point at shared, already-registered prefabs
+            // and keep the replacement's junction connection behaviour identical
+            // to the surface it replaces; only m_Surfaces[0] differs.
+            cloneSurfacePrefab.m_Connection = source.m_Connection;
+            cloneSurfacePrefab.m_Overrides = source.m_Overrides;
+            MarkRuntimeReplacementAsDeleted(cloneSurfacePrefab);
+
+            bool added = m_PrefabSystem.AddPrefab(cloneSurfacePrefab);
+            if (!added)
+            {
+                UnityEngine.Object.Destroy(cloneSurfacePrefab);
+                return null;
+            }
+
+            Entity cloneEntity = m_PrefabSystem.GetEntity(cloneSurfacePrefab);
+            cache.SurfacePrefabs[cacheKey] = cloneSurfacePrefab;
+            cache.RegisteredPrefabs.Add(cloneSurfacePrefab);
+            cache.PrefabEntities[cloneSurfacePrefab] = cloneEntity;
+            m_RuntimePrefabsPendingUpdate = true;
+            return cloneSurfacePrefab;
         }
 
         private static void MarkRuntimeReplacementAsDeleted(PrefabBase clone)
@@ -3106,7 +3183,7 @@ namespace AutomaticTextureReplacer
             clone.m_Sections = replacementSections;
             clone.Remove<UIObject>();
             MarkRuntimeReplacementAsDeleted(clone);
-            TryAttachReplacementSurfaceType(clone, source);
+            TryAttachReplacementSurfaceType(ruleId, cache, clone, source, timing);
             Stopwatch addPrefabTimer = Stopwatch.StartNew();
             SetDiagnosticDetail("Prep: road registration");
             bool added = m_PrefabSystem.AddPrefab(clone);
@@ -3413,11 +3490,8 @@ namespace AutomaticTextureReplacer
                     materialName.StartsWith("Roadway_", StringComparison.OrdinalIgnoreCase) ||
                     materialName.StartsWith("Asphalt_", StringComparison.OrdinalIgnoreCase)) &&
                     template.HasProperty("_WorldspaceAlbedo") && template.HasProperty("_WorldspaceNormalMap");
-                bool isGravelIntersectionLaneMaterial = IsDirectRoadMaterial(surface,
-                    "GravelLane_BaseColor_", "GravelLane_Normal_");
-                bool isRoadwayMaterial = ((hasRoadEuWorldspaceAlbedo && hasRoadEuWorldspaceNormal) ||
-                    (hasAsphaltWorldspaceAlbedo && hasAsphaltWorldspaceNormal) || namedRoadwayMaterial ||
-                    isGravelIntersectionLaneMaterial);
+                bool isRoadwayMaterial = (hasRoadEuWorldspaceAlbedo && hasRoadEuWorldspaceNormal) ||
+                    (hasAsphaltWorldspaceAlbedo && hasAsphaltWorldspaceNormal) || namedRoadwayMaterial;
                 bool isRoadGrassMaterial = IsRoadGrassMaterial(template, surface);
                 bool isRoadGravelMaterial = IsRoadGravelMaterial(template, surface);
                 bool isRoadRutsMaterial = IsRoadRutsMaterial(template, surface);
