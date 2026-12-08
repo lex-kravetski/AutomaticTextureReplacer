@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -31,11 +32,10 @@ namespace AutomaticTextureReplacer
             m_CustomTextureScanStarted = true;
             m_CustomTextureAssetDatabase = AssetDatabase.GetTransient();
             m_CustomTextureAssetDatabaseRegistrationTask = AssetDatabase.global.RegisterDatabase(m_CustomTextureAssetDatabase);
-            string modsDataRoot = GetModsDataRoot();
-            string ownTextureDirectory = Path.Combine(modsDataRoot, "Replacement Solutions");
+            string textureRoot = Path.Combine(GetModsDataRoot(), "Replacement Solutions", "textures");
             try
             {
-                Directory.CreateDirectory(ownTextureDirectory);
+                Directory.CreateDirectory(textureRoot);
             }
             catch (Exception)
             {
@@ -44,35 +44,55 @@ namespace AutomaticTextureReplacer
 
             m_CustomTextureScanTask = Task.Run(() =>
             {
-                var result = new List<CustomTextureFile>();
-                if (!Directory.Exists(modsDataRoot))
+                var result = new List<CustomTextureSet>();
+                if (!Directory.Exists(textureRoot))
                 {
                     return result;
                 }
 
-                foreach (string rootDirectory in Directory.GetDirectories(modsDataRoot))
+                var directories = new List<string> { textureRoot };
+                try
                 {
-                    string rootName = Path.GetFileName(rootDirectory);
-                    if (ShouldSkipCustomTextureDirectory(rootName))
+                    directories.AddRange(Directory.GetDirectories(textureRoot, "*", SearchOption.AllDirectories));
+                }
+                catch (Exception)
+                {
+                    /* Mod.Log.Warn(exception, "Could not enumerate custom texture directories under " + textureRoot); */
+                }
+
+                foreach (string directory in directories)
+                {
+                    string relativeDirectory = GetCustomTextureRelativeDirectory(textureRoot, directory);
+                    if (relativeDirectory.Length > 0 &&
+                        relativeDirectory.Split('/', '\\').Any(ShouldSkipCustomTextureDirectory))
                     {
                         continue;
                     }
 
-                    string prefix = Path.GetFullPath(rootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                     IEnumerable<string> files;
                     try
                     {
-                        files = Directory.EnumerateFiles(rootDirectory, "*", SearchOption.AllDirectories).ToArray();
+                        files = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly).ToArray();
                     }
                     catch (Exception)
                     {
-                        /* Mod.Log.Warn(exception, "Could not enumerate custom texture files under " + rootDirectory); */
+                        /* Mod.Log.Warn(exception, "Could not enumerate custom texture files under " + directory); */
                         continue;
                     }
 
+                    // Textures are grouped per directory: a normal or mask map only
+                    // pairs with a color map sitting in the same directory.
+                    var setsByBaseName = new Dictionary<string, CustomTextureSet>(StringComparer.OrdinalIgnoreCase);
+                    string decalJsonPath = null;
                     foreach (string filePath in files)
                     {
-                        if (!IsSupportedCustomTextureFile(filePath))
+                        string fileName = Path.GetFileName(filePath);
+                        if (string.Equals(fileName, "decal.json", StringComparison.OrdinalIgnoreCase))
+                        {
+                            decalJsonPath = filePath;
+                            continue;
+                        }
+                        if (!IsSupportedCustomTextureExtension(Path.GetExtension(filePath)))
                         {
                             continue;
                         }
@@ -83,35 +103,76 @@ namespace AutomaticTextureReplacer
                             continue;
                         }
 
-                        string relativePath = filePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                            ? filePath.Substring(prefix.Length)
-                            : Path.GetFileName(filePath);
-                        string firstPathSegment = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).FirstOrDefault();
-                        if (string.Equals(rootName, "Replacement Solutions", StringComparison.OrdinalIgnoreCase) &&
-                            string.Equals(firstPathSegment, "textures", StringComparison.OrdinalIgnoreCase))
+                        if (!TryClassifyCustomTextureFile(fileName, out string baseName, out CustomTextureMapRole role))
                         {
                             continue;
                         }
-                        if (relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                            .Any(ShouldSkipCustomTextureDirectory))
+
+                        if (!setsByBaseName.TryGetValue(baseName, out CustomTextureSet set))
+                        {
+                            set = new CustomTextureSet { RelativeDirectory = relativeDirectory };
+                            setsByBaseName[baseName] = set;
+                        }
+
+                        switch (role)
+                        {
+                            case CustomTextureMapRole.Color:
+                                if (set.ColorPath == null) set.ColorPath = filePath;
+                                break;
+                            case CustomTextureMapRole.Normal:
+                                if (set.NormalPath == null) set.NormalPath = filePath;
+                                break;
+                            case CustomTextureMapRole.Mask:
+                                if (set.MaskPath == null) set.MaskPath = filePath;
+                                break;
+                        }
+                    }
+
+                    Dictionary<string, float> decalParameters = decalJsonPath != null
+                        ? ParseCustomDecalParameters(decalJsonPath)
+                        : null;
+
+                    foreach (KeyValuePair<string, CustomTextureSet> pair in setsByBaseName)
+                    {
+                        CustomTextureSet set = pair.Value;
+                        if (set.ColorPath == null)
                         {
                             continue;
                         }
-                        result.Add(new CustomTextureFile
+
+                        // An empty base name (files like "_BaseColorMap.png") means the
+                        // folder name is the surface name.
+                        set.DisplayName = pair.Key.Length > 0
+                            ? pair.Key
+                            : Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                        if (string.IsNullOrWhiteSpace(set.DisplayName))
                         {
-                            FullPath = filePath,
-                            RelativePath = relativePath,
-                            RootFolder = rootName,
-                            DisplayName = Path.GetFileNameWithoutExtension(filePath),
-                        });
+                            set.DisplayName = "Texture";
+                        }
+
+                        set.DecalParameters = decalParameters;
+                        result.Add(set);
                     }
                 }
 
                 return result
-                    .OrderBy(item => item.RootFolder, StringComparer.CurrentCultureIgnoreCase)
-                    .ThenBy(item => item.RelativePath, StringComparer.CurrentCultureIgnoreCase)
+                    .OrderBy(item => item.RelativeDirectory, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(item => item.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                     .ToList();
             });
+        }
+
+        private static string GetCustomTextureRelativeDirectory(string textureRoot, string directory)
+        {
+            string fullDirectory = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string fullRoot = Path.GetFullPath(textureRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!fullDirectory.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty;
+            }
+            return fullDirectory.Substring(fullRoot.Length)
+                .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Replace('\\', '/');
         }
 
         private static string GetModsDataRoot()
@@ -128,21 +189,150 @@ namespace AutomaticTextureReplacer
                    string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool IsSupportedCustomTextureFile(string path)
+        private enum CustomTextureMapRole
         {
-            if (!IsSupportedCustomTextureExtension(Path.GetExtension(path)))
+            Color,
+            Normal,
+            Mask,
+        }
+
+        private static readonly string[] s_CustomColorMapSuffixes =
+        {
+            "_BaseColorMap", "_BaseColor", "_ColorMap", "_Color", "_Albedo", "_Diffuse",
+        };
+        private static readonly string[] s_CustomNormalMapSuffixes =
+        {
+            "_NormalMap", "_Normals", "_Normal",
+        };
+        private static readonly string[] s_CustomMaskMapSuffixes =
+        {
+            "_MaskMap", "_Mask", "_ORM",
+        };
+        private static readonly string[] s_CustomUnsupportedMapSuffixes =
+        {
+            "_Metallic", "_Roughness", "_AO", "_AmbientOcclusion", "_Height", "_Displacement",
+            "_Emission", "_Emissive", "_Opacity", "_Specular",
+        };
+        private static readonly string[] s_CustomIgnoredFileNames =
+        {
+            "icon", "icons", "logo", "preview", "previews", "thumb", "thumbs", "thumbnail", "thumbnails",
+        };
+
+        // Splits a texture file name into the surface base name and the map role it
+        // fills. "[Name]" with no map suffix is a color map; an empty base name
+        // ("_BaseColorMap.png") means the containing folder names the surface.
+        private static bool TryClassifyCustomTextureFile(string fileName, out string baseName, out CustomTextureMapRole role)
+        {
+            baseName = null;
+            role = default;
+            string name = Path.GetFileNameWithoutExtension(fileName);
+            if (s_CustomIgnoredFileNames.Any(ignored => string.Equals(ignored, name, StringComparison.OrdinalIgnoreCase)))
             {
                 return false;
             }
-
-            string name = Path.GetFileNameWithoutExtension(path);
-            string[] nonColorMapSuffixes =
+            if (TryStripCustomTextureSuffix(name, s_CustomColorMapSuffixes, out baseName))
             {
-                "_normal", "_normalmap", "_mask", "_maskmap", "_metallic", "_roughness",
-                "_ao", "_ambientocclusion", "_height", "_displacement", "_emission",
-                "_emissive", "_opacity", "_specular", "_orm",
-            };
-            return !nonColorMapSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+                role = CustomTextureMapRole.Color;
+                return true;
+            }
+            if (TryStripCustomTextureSuffix(name, s_CustomNormalMapSuffixes, out baseName))
+            {
+                role = CustomTextureMapRole.Normal;
+                return true;
+            }
+            if (TryStripCustomTextureSuffix(name, s_CustomMaskMapSuffixes, out baseName))
+            {
+                role = CustomTextureMapRole.Mask;
+                return true;
+            }
+            if (s_CustomUnsupportedMapSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+            baseName = name;
+            role = CustomTextureMapRole.Color;
+            return true;
+        }
+
+        private static bool TryStripCustomTextureSuffix(string name, string[] suffixes, out string baseName)
+        {
+            foreach (string suffix in suffixes)
+            {
+                if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    baseName = name.Substring(0, name.Length - suffix.Length);
+                    return true;
+                }
+            }
+            baseName = null;
+            return false;
+        }
+
+        // Reads the "Float" section of a decal.json export (the material parameters
+        // the game's own decal importer stores next to the textures).
+        private static Dictionary<string, float> ParseCustomDecalParameters(string decalJsonPath)
+        {
+            try
+            {
+                if (!(JSON.Load(File.ReadAllText(decalJsonPath)) is ProxyObject root) ||
+                    !root.ContainsKey("Float") ||
+                    !(root["Float"] is ProxyObject floats))
+                {
+                    return null;
+                }
+
+                var values = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, Variant> entry in (IEnumerable<KeyValuePair<string, Variant>>)floats)
+                {
+                    try
+                    {
+                        if (entry.Value?.ToType(typeof(float), CultureInfo.InvariantCulture) is float value &&
+                            !float.IsNaN(value) && !float.IsInfinity(value))
+                        {
+                            values[entry.Key] = value;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+
+                return values.Count > 0 ? values : null;
+            }
+            catch (Exception)
+            {
+                /* Mod.Log.Warn(exception, "Could not parse decal.json: " + decalJsonPath); */
+                return null;
+            }
+        }
+
+        private static void ApplyCustomDecalParameters(RenderedArea renderedArea, Dictionary<string, float> parameters)
+        {
+            if (parameters == null)
+            {
+                return;
+            }
+
+            if (parameters.TryGetValue("_Metallic", out float metallic))
+            {
+                renderedArea.m_Metallic = math.clamp(metallic, 0f, 1f);
+            }
+            if (parameters.TryGetValue("_Smoothness", out float smoothness))
+            {
+                renderedArea.m_Smoothness = math.clamp(smoothness, 0f, 1f);
+            }
+            if (parameters.TryGetValue("_NormalOpacity", out float normalOpacity))
+            {
+                renderedArea.m_NormalOpacity = math.clamp(normalOpacity, 0f, 1f);
+            }
+            if (parameters.TryGetValue("_MetallicOpacity", out float metallicOpacity))
+            {
+                renderedArea.m_MetallicOpacity = math.clamp(metallicOpacity, 0f, 1f);
+            }
+            if (parameters.TryGetValue("colossal_DecalLayerMask", out float decalLayerMask))
+            {
+                renderedArea.m_DecalLayerMask = (DecalLayers)math.clamp((int)decalLayerMask, 1, 63);
+            }
         }
 
         private static bool ShouldSkipCustomTextureDirectory(string directoryName)
@@ -167,76 +357,127 @@ namespace AutomaticTextureReplacer
 
         private void RegisterCustomTextures(PrefabSystem prefabSystem, int maxPerFrame)
         {
-            if (prefabSystem == null || m_CustomTextureFiles == null)
+            if (prefabSystem == null || m_CustomTextureSets == null)
             {
                 return;
             }
 
             int processed = 0;
-            while (m_CustomTextureFileIndex < m_CustomTextureFiles.Count && processed < maxPerFrame)
+            while (m_CustomTextureSetIndex < m_CustomTextureSets.Count && processed < maxPerFrame)
             {
-                CustomTextureFile file = m_CustomTextureFiles[m_CustomTextureFileIndex++];
+                CustomTextureSet set = m_CustomTextureSets[m_CustomTextureSetIndex++];
                 processed++;
+                Texture colorTexture = null;
+                Texture normalTexture = null;
+                Texture maskTexture = null;
                 try
                 {
-                    byte[] bytes = File.ReadAllBytes(file.FullPath);
-                    var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false, false)
+                    string relativeDirectory = set.RelativeDirectory.Replace('\\', '/');
+                    string surfaceKey = relativeDirectory.Length > 0
+                        ? relativeDirectory + "/" + set.DisplayName
+                        : set.DisplayName;
+
+                    colorTexture = LoadCustomSurfaceTexture(set.ColorPath, "Color", linear: false);
+                    if (colorTexture == null)
                     {
-                        name = "Replacement Solutions - " + file.DisplayName,
-                        wrapMode = TextureWrapMode.Repeat,
-                        filterMode = FilterMode.Bilinear,
-                        anisoLevel = 4,
-                    };
-                    if (!ImageConversion.LoadImage(texture, bytes, false) || texture.width < 128 || texture.height < 128 || texture.width > 8192 || texture.height > 8192)
-                    {
-                        UnityEngine.Object.Destroy(texture);
-                        /* Mod.Log.WarnFormat("Custom surface texture skipped (unsupported or invalid image): '{0}'", file.FullPath); */
                         continue;
                     }
 
-                    string relativeKey = file.RootFolder + "/" + file.RelativePath.Replace('\\', '/');
-                    string stableHash = GetStableCustomSurfaceHash(relativeKey);
-                    Colossal.Hash128 textureGuid = default;
-                    textureGuid.Calculate("Replacement Solutions/" + relativeKey.ToLowerInvariant());
-                    TextureAsset textureAsset = m_CustomTextureAssetDatabase.AddAsset<TextureAsset, Texture>(
-                        AssetDataPath.Create("Custom Surfaces", stableHash),
-                        texture,
-                        textureGuid);
-                    SurfacePreview preview = CreateSurfacePreview(texture);
-                    if (textureAsset == null || preview?.Thumbnail == null ||
-                        !TryCreateCustomSurface(prefabSystem, file, stableHash, textureAsset, preview.Thumbnail, out Entity surfaceEntity))
+                    normalTexture = LoadCustomSurfaceTexture(set.NormalPath, "Normal", linear: true);
+                    maskTexture = LoadCustomSurfaceTexture(set.MaskPath, "Mask", linear: true);
+
+                    TextureAsset colorAsset = AddCustomSurfaceTextureAsset(surfaceKey + "/_BaseColorMap", colorTexture);
+                    TextureAsset normalAsset = normalTexture != null
+                        ? AddCustomSurfaceTextureAsset(surfaceKey + "/_NormalMap", normalTexture)
+                        : null;
+                    TextureAsset maskAsset = maskTexture != null
+                        ? AddCustomSurfaceTextureAsset(surfaceKey + "/_MaskMap", maskTexture)
+                        : null;
+
+                    SurfacePreview preview = CreateSurfacePreview(colorTexture);
+                    if (colorAsset == null || preview?.Thumbnail == null ||
+                        !TryCreateCustomSurface(prefabSystem, set, colorAsset, normalAsset, maskAsset, preview.Thumbnail, out Entity surfaceEntity))
                     {
-                        UnityEngine.Object.Destroy(texture);
+                        UnityEngine.Object.Destroy(colorTexture);
+                        UnityEngine.Object.Destroy(normalTexture);
+                        UnityEngine.Object.Destroy(maskTexture);
                         continue;
                     }
 
                     if (!prefabSystem.TryGetPrefab<SurfacePrefab>(surfaceEntity, out SurfacePrefab registeredPrefab) || registeredPrefab == null)
                     {
-                        UnityEngine.Object.Destroy(texture);
+                        UnityEngine.Object.Destroy(colorTexture);
+                        UnityEngine.Object.Destroy(normalTexture);
+                        UnityEngine.Object.Destroy(maskTexture);
                         continue;
                     }
-                    string relativePath = file.RootFolder + "/" + file.RelativePath.Replace('\\', '/');
+
                     m_CustomSurfacesById[registeredPrefab.GetPrefabID().ToString()] = new CustomSurfaceInfo
                     {
-                        RelativePath = relativePath,
-                        DisplayName = file.RootFolder + " - " + file.DisplayName,
-                        Group = file.RootFolder,
+                        RelativePath = relativeDirectory.Length > 0 ? relativeDirectory : set.DisplayName,
+                        DisplayName = set.DisplayName,
+                        Group = relativeDirectory.Length > 0 ? relativeDirectory : "Textures",
                         Thumbnail = preview.Thumbnail,
                         TooltipThumbnail = preview.TooltipThumbnail,
                     };
                 }
                 catch (Exception)
                 {
-                    /* Mod.Log.Error(exception, "Custom surface texture registration failed for " + file.FullPath); */
+                    /* Mod.Log.Error(exception, "Custom surface texture registration failed for " + set.ColorPath); */
                 }
             }
         }
 
+        private static Texture2D LoadCustomSurfaceTexture(string path, string role, bool linear)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false, linear)
+                {
+                    name = "Replacement Solutions - " + Path.GetFileNameWithoutExtension(path),
+                    wrapMode = TextureWrapMode.Repeat,
+                    filterMode = FilterMode.Bilinear,
+                    anisoLevel = 4,
+                };
+                if (!ImageConversion.LoadImage(texture, bytes, false) || texture.width < 128 || texture.height < 128 || texture.width > 8192 || texture.height > 8192)
+                {
+                    UnityEngine.Object.Destroy(texture);
+                    /* Mod.Log.WarnFormat("Custom surface {0} texture skipped (unsupported or invalid image): '{1}'", role, path); */
+                    return null;
+                }
+
+                return texture;
+            }
+            catch (Exception)
+            {
+                /* Mod.Log.Warn(exception, "Could not load custom surface " + role + " texture: " + path); */
+                return null;
+            }
+        }
+
+        private TextureAsset AddCustomSurfaceTextureAsset(string relativeKey, Texture texture)
+        {
+            string stableHash = GetStableCustomSurfaceHash(relativeKey);
+            Colossal.Hash128 textureGuid = default;
+            textureGuid.Calculate("Replacement Solutions/" + relativeKey.ToLowerInvariant());
+            return m_CustomTextureAssetDatabase.AddAsset<TextureAsset, Texture>(
+                AssetDataPath.Create("Custom Surfaces", stableHash),
+                texture,
+                textureGuid);
+        }
+
         private bool TryCreateCustomSurface(
             PrefabSystem prefabSystem,
-            CustomTextureFile file,
-            string stableHash,
-            TextureAsset textureAsset,
+            CustomTextureSet set,
+            TextureAsset colorAsset,
+            TextureAsset normalAsset,
+            TextureAsset maskAsset,
             string thumbnail,
             out Entity surfaceEntity)
         {
@@ -267,13 +508,15 @@ namespace AutomaticTextureReplacer
 
             if (template == null)
             {
-                /* Mod.Log.WarnFormat("Custom surface skipped because no RenderedArea template was available: '{0}'", file.FullPath); */
+                /* Mod.Log.WarnFormat("Custom surface skipped because no RenderedArea template was available: '{0}'", set.ColorPath); */
                 return false;
             }
 
-            string safeModName = SanitizePrefabName(file.RootFolder);
-            string safeName = SanitizePrefabName(file.DisplayName);
-            string prefabName = safeModName + " - " + safeName;
+            string relativeDirectory = set.RelativeDirectory.Replace('\\', '/');
+            string safeName = SanitizePrefabName(relativeDirectory.Length > 0
+                ? relativeDirectory.Replace('/', '_') + "_" + set.DisplayName
+                : set.DisplayName);
+            string prefabName = safeName;
             SurfacePrefab custom = (SurfacePrefab)template.Clone(prefabName);
             custom.Remove<UIObject>();
             UIAssetCategoryPrefab surfaceCategory = FindTilesSurfacesMenuCategory(prefabSystem);
@@ -286,7 +529,7 @@ namespace AutomaticTextureReplacer
             }
             else
             {
-                /* Mod.Log.WarnFormat("Custom surface could not be added to the Tiles / Surfaces menu because its category was not found: '{0}'", file.FullPath); */
+                /* Mod.Log.WarnFormat("Custom surface could not be added to the Tiles / Surfaces menu because its category was not found: '{0}'", set.ColorPath); */
             }
             if (!custom.TryGet<RenderedArea>(out RenderedArea renderedArea) || renderedArea == null)
             {
@@ -296,15 +539,16 @@ namespace AutomaticTextureReplacer
             renderedArea.m_Version = RenderedArea.Version.OverrideMaterial;
             renderedArea.m_Material = null;
             renderedArea.m_BaseColor = Color.white;
-            renderedArea.m_BaseColorMap = textureAsset;
-            renderedArea.m_NormalMap = null;
-            renderedArea.m_MaskMap = null;
+            renderedArea.m_BaseColorMap = colorAsset;
+            renderedArea.m_NormalMap = normalAsset;
+            renderedArea.m_MaskMap = maskAsset;
             renderedArea.m_Metallic = 0f;
             renderedArea.m_Smoothness = 0f;
+            ApplyCustomDecalParameters(renderedArea, set.DecalParameters);
 
             if (!prefabSystem.AddPrefab(custom))
             {
-                /* Mod.Log.WarnFormat("Custom surface registration failed: PrefabSystem.AddPrefab returned false for '{0}'", file.FullPath); */
+                /* Mod.Log.WarnFormat("Custom surface registration failed: PrefabSystem.AddPrefab returned false for '{0}'", set.ColorPath); */
                 return false;
             }
 
@@ -313,7 +557,7 @@ namespace AutomaticTextureReplacer
             string localeId = GameManager.instance?.localizationManager?.fallbackLocaleId ?? "en-US";
             GameManager.instance?.localizationManager?.AddSource(localeId, new CustomSurfaceNameLocale(
                 "Assets.NAME[" + custom.name + "]",
-                file.RootFolder + " - " + file.DisplayName));
+                set.DisplayName));
             return surfaceEntity != Entity.Null;
         }
 

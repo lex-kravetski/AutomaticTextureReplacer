@@ -126,9 +126,9 @@ namespace AutomaticTextureReplacer
         private Task<string> m_AreaCatalogBuildTask;
         private int m_AreaCatalogIndustryCount;
         private bool m_CustomTextureScanStarted;
-        private Task<List<CustomTextureFile>> m_CustomTextureScanTask;
-        private List<CustomTextureFile> m_CustomTextureFiles;
-        private int m_CustomTextureFileIndex;
+        private Task<List<CustomTextureSet>> m_CustomTextureScanTask;
+        private List<CustomTextureSet> m_CustomTextureSets;
+        private int m_CustomTextureSetIndex;
         // Custom surfaces are registered in the same root-folder/path order as
         // the picker catalog; monotonically increasing menu priorities preserve
         // that order in the game's Tiles / Surfaces menu.
@@ -162,12 +162,14 @@ namespace AutomaticTextureReplacer
         private bool m_CustomTextureAssetDatabaseReady;
         private bool m_CustomTextureAssetDatabaseFailed;
 
-        private sealed class CustomTextureFile
+        private sealed class CustomTextureSet
         {
-            public string FullPath;
-            public string RelativePath;
-            public string RootFolder;
+            public string ColorPath;
+            public string NormalPath;
+            public string MaskPath;
+            public string RelativeDirectory;
             public string DisplayName;
+            public Dictionary<string, float> DecalParameters;
         }
 
         private sealed class CustomSurfaceInfo
@@ -477,12 +479,12 @@ namespace AutomaticTextureReplacer
             {
                 if (m_CustomTextureScanTask.Status == TaskStatus.RanToCompletion)
                 {
-                    m_CustomTextureFiles = m_CustomTextureScanTask.Result;
+                    m_CustomTextureSets = m_CustomTextureScanTask.Result;
                 }
                 else
                 {
                     /* Mod.Log.Error(m_CustomTextureScanTask.Exception, "Custom surface texture scan failed"); */
-                    m_CustomTextureFiles = new List<CustomTextureFile>();
+                    m_CustomTextureSets = new List<CustomTextureSet>();
                 }
                 m_CustomTextureScanTask = null;
             }
@@ -525,7 +527,7 @@ namespace AutomaticTextureReplacer
                 }
             }
 
-            if (!m_SurfaceCatalogBuildStarted && prefabsReady && m_CustomTextureFiles != null)
+            if (!m_SurfaceCatalogBuildStarted && prefabsReady && m_CustomTextureSets != null)
             {
                 if (m_CustomTextureAssetDatabaseReady && !gameLoading)
                 {
@@ -536,7 +538,7 @@ namespace AutomaticTextureReplacer
                 bool catalogReady = mapReady || m_CatalogSurfacePrefabStableFrames >= 120;
                 if (m_ModSurfaceNormalFixCompleted && m_ModSurfaceNormalFixFramesToWait == 0 &&
                     (m_CustomTextureAssetDatabaseReady || m_CustomTextureAssetDatabaseFailed) &&
-                    gameStarted && catalogReady && m_CustomTextureFileIndex >= m_CustomTextureFiles.Count)
+                    gameStarted && catalogReady && m_CustomTextureSetIndex >= m_CustomTextureSets.Count)
                 {
                     StartSurfaceCatalogBuild();
                 }
