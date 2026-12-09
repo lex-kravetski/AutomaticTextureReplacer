@@ -1312,123 +1312,143 @@ namespace AutomaticTextureReplacer
             }
         }
 
+        // Internal (unlocalized) asset name of the "Specialized Industry" tab
+        // in the in-game Areas menu. SubServices.NAME[ZonesExtractors] resolves
+        // to "Specialized Industry" in English; the asset name itself is stable
+        // across every locale, so it is safe to match on it.
+        private const string SpecializedIndustryCategoryName = "ZonesExtractors";
+
         private void StartAreaCatalogBuild(PrefabSystem prefabSystem)
         {
+            // The in-game Areas menu lists specialized-industry areas on the
+            // "Specialized Industry" tab. That tab is the single
+            // UIAssetCategoryPrefab whose internal asset name is
+            // "ZonesExtractors". Membership in that category's UIGroupElement
+            // buffer is exactly what the game shows on the tab, DLC merges
+            // included: a merged category funnels its items into the resolved
+            // target's buffer (UIObject.LateInitialize ->
+            // UIAssetCategoryMerge.Resolve -> AddElement), so reading the
+            // ZonesExtractors buffer already contains every area the tab shows.
+            // We therefore select purely by tab membership, not by the
+            // (localized) display name and not by which ECS components happen
+            // to sit on the prefab.
             List<Dictionary<string, string>> catalog = new List<Dictionary<string, string>>();
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
             EntityManager entityManager = prefabSystem.World.EntityManager;
+            bool categoryFound = false;
+            List<string> diagnostics = new List<string>();
             using (EntityQuery query = entityManager.CreateEntityQuery(
                        ComponentType.ReadOnly<PrefabData>(),
-                       ComponentType.ReadOnly<UIAssetMenuData>(),
-                       ComponentType.ReadOnly<UIGroupElement>()))
-            using (NativeArray<Entity> menuEntities = query.ToEntityArray(Allocator.Temp))
+                       ComponentType.ReadOnly<UIAssetCategoryData>()))
+            using (NativeArray<Entity> categoryEntities = query.ToEntityArray(Allocator.Temp))
             {
-                foreach (Entity menuEntity in menuEntities)
+                foreach (Entity categoryEntity in categoryEntities)
                 {
-                    if (!prefabSystem.TryGetPrefab<UIAssetMenuPrefab>(menuEntity, out UIAssetMenuPrefab menu) || menu == null)
+                    if (!prefabSystem.TryGetPrefab<UIAssetCategoryPrefab>(categoryEntity, out UIAssetCategoryPrefab category) ||
+                        category == null ||
+                        !string.Equals(category.name, SpecializedIndustryCategoryName, StringComparison.Ordinal))
                     {
                         continue;
                     }
 
-                    DynamicBuffer<UIGroupElement> categories = entityManager.GetBuffer<UIGroupElement>(menuEntity, true);
-                    using NativeList<UIObjectInfo> sortedCategories = UIObjectInfo.GetSortedObjects(entityManager, categories, Allocator.Temp);
-                    sortedCategories.Sort();
-                    foreach (UIObjectInfo categoryEntry in sortedCategories)
+                    categoryFound = true;
+                    string categoryName = GetLocalizedPrefabName(category, "SubServices.NAME");
+                    string menuName = GetLocalizedPrefabName(category.m_Menu, "Services.NAME");
+
+                    DynamicBuffer<UIGroupElement> menuEntries = entityManager.GetBuffer<UIGroupElement>(categoryEntity, true);
+                    using NativeList<UIObjectInfo> sortedEntries = UIObjectInfo.GetSortedObjects(entityManager, menuEntries, Allocator.Temp);
+                    sortedEntries.Sort();
+                    foreach (UIObjectInfo menuEntry in sortedEntries)
                     {
-                        if (!prefabSystem.TryGetPrefab<UIAssetCategoryPrefab>(categoryEntry.entity, out UIAssetCategoryPrefab category) ||
-                            category == null)
+                        if (!prefabSystem.TryGetPrefab<PrefabBase>(menuEntry.entity, out PrefabBase prefab) ||
+                            prefab == null)
                         {
+                            diagnostics.Add("UNRESOLVED entity=" + menuEntry.entity);
                             continue;
                         }
 
-                        string menuName = menu.name ?? string.Empty;
-                        string categoryName = category.name ?? string.Empty;
-
-                        DynamicBuffer<UIGroupElement> menuEntries = entityManager.GetBuffer<UIGroupElement>(categoryEntry.entity, true);
-                        /* Mod.Log.InfoFormat(
-                            "Reading special-industry menu category: menu='{0}', category='{1}', entries={2}",
-                            menuName,
-                            categoryName,
-                            menuEntries.Length); */
-                        int resolvedEntries = 0;
-                        using NativeList<UIObjectInfo> sortedEntries = UIObjectInfo.GetSortedObjects(entityManager, menuEntries, Allocator.Temp);
-                        sortedEntries.Sort();
-                        foreach (UIObjectInfo menuEntry in sortedEntries)
+                        if (!(prefab is AreaPrefab))
                         {
-                            if (!prefabSystem.TryGetPrefab<PrefabBase>(menuEntry.entity, out PrefabBase prefab) ||
-                                prefab == null)
-                            {
-                                /* Mod.Log.WarnFormat(
-                                    "Special-industry menu entry could not resolve to a prefab: category='{0}', entity={1}, hasPrefabData={2}",
-                                    categoryName,
-                                    menuEntry.entity,
-                                    entityManager.HasComponent<PrefabData>(menuEntry.entity)); */
-                                continue;
-                            }
-
-                            // Only real specialized-industry areas belong in the
-                            // area picker. Menu and category names are localized
-                            // and unreliable, so identify them the way the game
-                            // itself does: extractor or storage area data on the
-                            // prefab. This drops plain building prefabs that
-                            // mod menus leak into the lists.
-                            if (!(prefab is AreaPrefab) ||
-                                !(prefabSystem.HasComponent<ExtractorAreaData>(prefab) ||
-                                  prefabSystem.HasComponent<StorageAreaData>(prefab)))
-                            {
-                                continue;
-                            }
-
-                            resolvedEntries++;
-                            string displayName = GetIndustryMenuDisplayName(prefab);
-                            bool excluded = IsExcludedIndustryEntry(prefab.name);
-                            /* Mod.Log.InfoFormat(
-                                "Special-industry menu entry: category='{0}', asset='{1}', displayName='{2}', prefabType='{3}', excluded={4}",
-                                categoryName,
-                                prefab.name,
-                                displayName,
-                                prefab.GetType().Name,
-                                excluded); */
-                            if (excluded)
-                            {
-                                continue;
-                            }
-
-                            string id = prefab.GetPrefabID().ToString();
-                            if (!seen.Add(id))
-                            {
-                                continue;
-                            }
-
-                            string icon = ImageSystem.GetIcon(prefab);
-                            if (string.IsNullOrWhiteSpace(icon))
-                            {
-                                icon = ImageSystem.GetThumbnail(prefab);
-                            }
-
-                            catalog.Add(new Dictionary<string, string>
-                            {
-                                ["id"] = id,
-                                ["name"] = displayName ?? id,
-                                ["thumbnail"] = icon ?? "Media/Placeholder.svg",
-                                ["tooltipThumbnail"] = icon ?? "Media/Placeholder.svg",
-                                ["group"] = categoryName,
-                                ["menuPath"] = string.IsNullOrEmpty(menuName) ? categoryName : menuName + " / " + categoryName,
-                                ["isMod"] = (!prefab.isBuiltin).ToString(),
-                            });
+                            diagnostics.Add("SKIP not-area name='" + prefab.name + "' type=" + prefab.GetType().Name);
+                            continue;
                         }
-                        /* Mod.Log.InfoFormat(
-                            "Special-industry menu category processed: category='{0}', resolvedEntries={1}, catalogEntries={2}",
-                            categoryName,
-                            resolvedEntries,
-                            catalog.Count); */
+
+                        string displayName = GetIndustryMenuDisplayName(prefab);
+                        if (IsExcludedIndustryEntry(prefab.name))
+                        {
+                            diagnostics.Add("SKIP excluded name='" + prefab.name + "'");
+                            continue;
+                        }
+
+                        string id = prefab.GetPrefabID().ToString();
+                        if (!seen.Add(id))
+                        {
+                            diagnostics.Add("SKIP duplicate name='" + prefab.name + "'");
+                            continue;
+                        }
+
+                        diagnostics.Add("ADD name='" + prefab.name + "' display='" + displayName + "' type=" + prefab.GetType().Name);
+
+                        string icon = ImageSystem.GetIcon(prefab);
+                        if (string.IsNullOrWhiteSpace(icon))
+                        {
+                            icon = ImageSystem.GetThumbnail(prefab);
+                        }
+
+                        catalog.Add(new Dictionary<string, string>
+                        {
+                            ["id"] = id,
+                            ["name"] = displayName ?? id,
+                            ["thumbnail"] = icon ?? "Media/Placeholder.svg",
+                            ["tooltipThumbnail"] = icon ?? "Media/Placeholder.svg",
+                            ["group"] = categoryName,
+                            ["menuPath"] = string.IsNullOrEmpty(menuName) ? categoryName : menuName + " / " + categoryName,
+                            ["isMod"] = (!prefab.isBuiltin).ToString(),
+                        });
                     }
                 }
+            }
+
+            if (!categoryFound)
+            {
+                Mod.Log.WarnFormat("Area catalog: category '{0}' (Specialized Industry) not found among {1} category prefabs.",
+                    SpecializedIndustryCategoryName, "UIAssetCategoryData");
+            }
+            else
+            {
+                Mod.Log.InfoFormat("Area catalog: Specialized Industry tab entries ({0}):\n{1}",
+                    catalog.Count, string.Join("\n", diagnostics));
             }
 
             m_AreaCatalogIndustryCount = catalog.Count;
             m_AreaCatalogBuildTask = Task.Run(() => JSON.Dump(catalog));
             /* Mod.Log.InfoFormat("Special industry menu catalog captured: entries={0}", m_AreaCatalogIndustryCount); */
+        }
+
+        private static string GetLocalizedPrefabName(PrefabBase prefab, string keyPrefix)
+        {
+            if (prefab == null || string.IsNullOrEmpty(prefab.name))
+            {
+                return string.Empty;
+            }
+
+            string localeId = keyPrefix + "[" + prefab.name + "]";
+            GameManager gameManager = GameManager.instance;
+            string displayName = null;
+            if (gameManager?.localizationManager?.activeDictionary != null &&
+                gameManager.localizationManager.activeDictionary.TryGetValue(localeId, out string localizedName) &&
+                !string.IsNullOrWhiteSpace(localizedName) &&
+                !string.Equals(localizedName, localeId, StringComparison.Ordinal))
+            {
+                displayName = localizedName;
+            }
+
+            if (string.IsNullOrWhiteSpace(displayName))
+            {
+                displayName = prefab.name;
+            }
+
+            return displayName.Trim();
         }
 
         private static string GetMenuDisplayName(PrefabBase prefab)
