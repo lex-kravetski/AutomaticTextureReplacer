@@ -1376,62 +1376,185 @@ namespace AutomaticTextureReplacer
 
                         DynamicBuffer<UIGroupElement> items = entityManager.GetBuffer<UIGroupElement>(categoryEntry.m_Prefab, true);
                         int categoryAreaCount = 0;
+                        List<string> matchedItemTypes = matched ? new List<string>() : null;
                         foreach (UIGroupElement itemEntry in items)
                         {
                             if (!prefabSystem.TryGetPrefab<PrefabBase>(itemEntry.m_Prefab, out PrefabBase prefab) ||
-                                prefab == null ||
-                                !(prefab is AreaPrefab))
+                                prefab == null)
+                            {
+                                if (matched && matchedItemTypes.Count < 20)
+                                {
+                                    matchedItemTypes.Add("UNRESOLVED entity=" + itemEntry.m_Prefab);
+                                }
+                                continue;
+                            }
+
+                            if (matched && matchedItemTypes.Count < 20)
+                            {
+                                matchedItemTypes.Add(prefab.GetType().Name + " '" + prefab.name + "'");
+                            }
+
+                            if (!(prefab is AreaPrefab))
                             {
                                 continue;
                             }
 
                             categoryAreaCount++;
-                            if (!matched)
-                            {
-                                continue;
-                            }
-
-                            string displayName = GetIndustryMenuDisplayName(prefab);
-                            if (IsExcludedIndustryEntry(prefab.name))
-                            {
-                                continue;
-                            }
-
-                            string id = prefab.GetPrefabID().ToString();
-                            if (!seen.Add(id))
-                            {
-                                continue;
-                            }
-
-                            string icon = ImageSystem.GetIcon(prefab);
-                            if (string.IsNullOrWhiteSpace(icon))
-                            {
-                                icon = ImageSystem.GetThumbnail(prefab);
-                            }
-
-                            catalog.Add(new Dictionary<string, string>
-                            {
-                                ["id"] = id,
-                                ["name"] = displayName ?? id,
-                                ["thumbnail"] = icon ?? "Media/Placeholder.svg",
-                                ["tooltipThumbnail"] = icon ?? "Media/Placeholder.svg",
-                                ["group"] = localizedCategory,
-                                ["menuPath"] = string.IsNullOrEmpty(localizedMenu) ? localizedCategory : localizedMenu + " / " + localizedCategory,
-                                ["isMod"] = (!prefab.isBuiltin).ToString(),
-                            });
                         }
 
                         diagnostics.Add(string.Format("{0} menu='{1}' category='{2}' localized='{3}' areas={4}",
                             matched ? "MATCH" : "-----", menuName, categoryName, localizedCategory, categoryAreaCount));
+                        if (matched && matchedItemTypes.Count > 0)
+                        {
+                            diagnostics.Add("      buffer items: " + string.Join(", ", matchedItemTypes));
+                        }
                     }
                 }
             }
 
-            Mod.Log.InfoFormat("Area catalog: {0} areas from categories:\n{1}",
+            // Pass 2: the tab's buttons are not stored in the category buffer.
+            // Each area carries a UIObjectData whose m_Group resolves (through
+            // UIAssetCategoryMerge) to the tab, exactly how the game itself
+            // resolves which tab an area appears in. Collect the areas that
+            // resolve to the specialized-industry tab - the buttons that are
+            // actually there - and keep only those the mod selects by its own
+            // means, i.e. those carrying ExtractorAreaData or StorageAreaData
+            // (the original, name-independent selector). The catalog is the
+            // intersection: not every button in the tab, and not every
+            // extractor, only what is both.
+            int tabButtonCount = 0;
+            int keptCount = 0;
+            List<string> keptNames = new List<string>();
+            List<string> skippedNames = new List<string>();
+            using (EntityQuery areaQuery = entityManager.CreateEntityQuery(
+                       ComponentType.ReadOnly<PrefabData>(),
+                       ComponentType.ReadOnly<UIObjectData>()))
+            using (NativeArray<Entity> areaEntities = areaQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity entity in areaEntities)
+                {
+                    if (!prefabSystem.TryGetPrefab<PrefabBase>(entity, out PrefabBase prefab) ||
+                        prefab == null ||
+                        !(prefab is AreaPrefab) ||
+                        prefab is SurfacePrefab)
+                    {
+                        continue;
+                    }
+
+                    Entity groupEntity = entityManager.GetComponentData<UIObjectData>(entity).m_Group;
+                    UIAssetCategoryPrefab category = ResolveCategory(prefabSystem, groupEntity);
+                    if (category == null || category.m_Menu == null)
+                    {
+                        continue;
+                    }
+
+                    string localizedCategory = GetLocalizedPrefabName(category, "SubServices.NAME");
+                    if (!IsSpecializedIndustryCategory(category.m_Menu.name ?? string.Empty, category.name ?? string.Empty, localizedCategory))
+                    {
+                        continue;
+                    }
+
+                    // This area is a button in the specialized-industry tab.
+                    tabButtonCount++;
+
+                    // Keep only the ones the mod selects by its own means.
+                    if (!(prefabSystem.HasComponent<ExtractorAreaData>(prefab) ||
+                          prefabSystem.HasComponent<StorageAreaData>(prefab)))
+                    {
+                        if (skippedNames.Count < 20)
+                        {
+                            skippedNames.Add(prefab.GetType().Name + " '" + prefab.name + "'");
+                        }
+                        continue;
+                    }
+
+                    if (keptNames.Count < 40)
+                    {
+                        keptNames.Add(prefab.GetType().Name + " '" + prefab.name + "'");
+                    }
+
+                    string localizedMenu = GetLocalizedPrefabName(category.m_Menu, "Services.NAME");
+                    if (AddAreaCatalogEntry(catalog, seen, prefab, localizedCategory, localizedMenu))
+                    {
+                        keptCount++;
+                    }
+                }
+            }
+
+            diagnostics.Add(string.Format("Specialized-industry tab: {0} buttons, kept {1} with ExtractorAreaData/StorageAreaData",
+                tabButtonCount, keptCount));
+            if (keptNames.Count > 0)
+            {
+                diagnostics.Add("      kept: " + string.Join(", ", keptNames));
+            }
+            if (skippedNames.Count > 0)
+            {
+                diagnostics.Add("      in-tab but not extractor/storage: " + string.Join(", ", skippedNames));
+            }
+
+            Mod.Log.InfoFormat("Area catalog: {0} areas total:\n{1}",
                 catalog.Count, string.Join("\n", diagnostics));
 
             m_AreaCatalogIndustryCount = catalog.Count;
             m_AreaCatalogBuildTask = Task.Run(() => JSON.Dump(catalog));
+        }
+
+        // Resolves a UIObjectData.m_Group entity to the asset category the area
+        // actually belongs to, following UIAssetCategoryMerge chains exactly as
+        // the game does when it decides which tab an area appears in.
+        private static UIAssetCategoryPrefab ResolveCategory(PrefabSystem prefabSystem, Entity groupEntity)
+        {
+            if (groupEntity == Entity.Null)
+            {
+                return null;
+            }
+
+            if (!prefabSystem.TryGetPrefab<UIGroupPrefab>(groupEntity, out UIGroupPrefab group) || group == null)
+            {
+                return null;
+            }
+
+            return UIAssetCategoryMerge.Resolve(group) as UIAssetCategoryPrefab;
+        }
+
+        // Adds one area to the catalog unless it is a placeholder or already
+        // present. Returns true when a new entry was added.
+        private static bool AddAreaCatalogEntry(
+            List<Dictionary<string, string>> catalog,
+            HashSet<string> seen,
+            PrefabBase prefab,
+            string localizedCategory,
+            string localizedMenu)
+        {
+            string displayName = GetIndustryMenuDisplayName(prefab);
+            if (IsExcludedIndustryEntry(prefab.name))
+            {
+                return false;
+            }
+
+            string id = prefab.GetPrefabID().ToString();
+            if (!seen.Add(id))
+            {
+                return false;
+            }
+
+            string icon = ImageSystem.GetIcon(prefab);
+            if (string.IsNullOrWhiteSpace(icon))
+            {
+                icon = ImageSystem.GetThumbnail(prefab);
+            }
+
+            catalog.Add(new Dictionary<string, string>
+            {
+                ["id"] = id,
+                ["name"] = displayName ?? id,
+                ["thumbnail"] = icon ?? "Media/Placeholder.svg",
+                ["tooltipThumbnail"] = icon ?? "Media/Placeholder.svg",
+                ["group"] = localizedCategory,
+                ["menuPath"] = string.IsNullOrEmpty(localizedMenu) ? localizedCategory : localizedMenu + " / " + localizedCategory,
+                ["isMod"] = (!prefab.isBuiltin).ToString(),
+            });
+            return true;
         }
 
         // Identifies the specialized-industry tab. Matches the stable internal
