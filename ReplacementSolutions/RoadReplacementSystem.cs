@@ -121,6 +121,7 @@ namespace AutomaticTextureReplacer
             RoadEuAtlas,
             TiledRoadAtlas,
             TiledTransitionAtlas,
+            ConcreteSidewalkAtlas,
         }
 
         private readonly struct RoadTextureCopy
@@ -208,7 +209,7 @@ namespace AutomaticTextureReplacer
         private const float PedestrianPathScaleAdjustment = 1f / 2f;
         private const float GravelScaleAdjustment = 1f / 2f;
         private const float RoadRutScaleAdjustment = 5f / 3f;
-        private const int RoadTextureBakeVersion = 25;
+        private const int RoadTextureBakeVersion = 31;
 
         private sealed class DiagnosticBuildState
         {
@@ -1327,10 +1328,15 @@ namespace AutomaticTextureReplacer
                     !EntityManager.HasComponent<Composition>(road)) continue;
                 Entity currentRoadPrefab = EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
                 // Replace only roads that still use an original game prefab.
-                // Replacements are deliberately skipped here so Replace and
-                // Replace All remain idempotent until Revert All restores the
-                // original PrefabRef.
-                if (IsReplacementRoadPrefab(currentRoadPrefab)) continue;
+                // Replacements belonging to another rule are deliberately
+                // skipped so Replace and Replace All remain idempotent. A road
+                // already pointing at this rule's own replacement prefab stays
+                // in the scan: it resolves back to its cached original below,
+                // so changing this rule's mappings re-variants the live roads
+                // instead of leaving them on the previous prefab until Revert
+                // All or a game restart.
+                if (IsReplacementRoadPrefab(currentRoadPrefab) &&
+                    !IsReplacementRoadPrefabOfRule(currentRoadPrefab, rule.id)) continue;
                 Entity sourceRoadPrefab = currentRoadPrefab;
                 bool matchesRuleSource = sourceRoads.Contains(sourceRoadPrefab);
                 if (!matchesRuleSource && TryGetCachedOriginalRoadPrefab(currentRoadPrefab, out Entity cachedSourceRoadPrefab) &&
@@ -1342,6 +1348,15 @@ namespace AutomaticTextureReplacer
 
                 if (!matchesRuleSource)
                 {
+                    // A replacement prefab that did not resolve back to a
+                    // cached original (its source prefab is no longer part of
+                    // this rule) must never become a clone source itself.
+                    if (IsReplacementRoadPrefab(currentRoadPrefab))
+                    {
+                        unmatchedCurrentPrefabs.Add(currentRoadPrefab);
+                        continue;
+                    }
+
                     // Some updated game prefabs are valid NetGeometryPrefabs
                     // but are not present in the generic prefab query at the
                     // moment the replacement request is processed. Classify
@@ -1584,7 +1599,7 @@ namespace AutomaticTextureReplacer
                 using NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp);
                 foreach (Entity road in roads)
                 {
-                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab, captureDiagnosticRoads))
+                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab, rule.id, captureDiagnosticRoads))
                     {
                         roadsChanged++;
                         roadsToUpdate.Add(road);
@@ -1595,7 +1610,7 @@ namespace AutomaticTextureReplacer
             {
                 foreach (Entity road in onlyRoads)
                 {
-                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab, captureDiagnosticRoads))
+                    if (TryQueueMatchingRoadReplacement(road, replacementRoadsByCurrentPrefab, rule.id, captureDiagnosticRoads))
                     {
                         roadsChanged++;
                         roadsToUpdate.Add(road);
@@ -1842,17 +1857,21 @@ namespace AutomaticTextureReplacer
         private bool TryQueueMatchingRoadReplacement(
             Entity road,
             Dictionary<Entity, Entity> replacementRoads,
+            int ruleId,
             bool captureDiagnosticRoads = true)
         {
             if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road) ||
                 !EntityManager.HasComponent<Composition>(road)) return false;
 
             PrefabRef currentPrefabRef = EntityManager.GetComponentData<PrefabRef>(road);
-            // Do not replace a road that already points at any of our
-            // replacement prefabs, even if a cached original prefab happens
-            // to match the current rule. RevertAll calls QueueRoadPrefabReplacement
-            // directly and therefore remains able to restore these roads.
-            if (IsReplacementRoadPrefab(currentPrefabRef.m_Prefab)) return false;
+            // Do not replace a road that already points at another rule's
+            // replacement prefab. A road pointing at this rule's own previous
+            // replacement prefab is allowed through: the dictionary maps it to
+            // the current variant, so changing the rule's mappings re-variants
+            // live roads. RevertAll calls QueueRoadPrefabReplacement directly
+            // and therefore remains able to restore these roads.
+            if (IsReplacementRoadPrefab(currentPrefabRef.m_Prefab) &&
+                !IsReplacementRoadPrefabOfRule(currentPrefabRef.m_Prefab, ruleId)) return false;
             Entity sourceRoadPrefab = currentPrefabRef.m_Prefab;
             if (!replacementRoads.TryGetValue(sourceRoadPrefab, out Entity replacementRoadPrefab))
                 return false;
@@ -4127,7 +4146,10 @@ namespace AutomaticTextureReplacer
             if (hasConcreteSidewalkMaps &&
                 (regionIds.Contains("sidewalk") || regionIds.Contains("inner-curb") ||
                  regionIds.Contains("outer-curb") || regionIds.Contains("median")))
-                AddWorldspaceTextureCopies(plan, "sidewalk");
+                AddRoadAtlasTextureCopies(plan, RoadTextureCopyKind.ConcreteSidewalkAtlas,
+                    RoadAtlasRegions.ConcreteSidewalkBaseColorPrefix,
+                    RoadAtlasRegions.ConcreteSidewalkNormalPrefix,
+                    RoadAtlasRegions.ConcreteSidewalkMaskPrefix);
             else if (!hasTiledRoadWorldspaceTexture &&
                 (regionIds.Contains("sidewalk") || regionIds.Contains("inner-curb") ||
                  regionIds.Contains("outer-curb") || regionIds.Contains("median")))
@@ -4213,6 +4235,10 @@ namespace AutomaticTextureReplacer
                         break;
                     case RoadTextureCopyKind.TiledTransitionAtlas:
                         ReplaceTiledTransitionAtlasMap(textures, ruleId, cache, copy.Property,
+                            copy.ExpectedPrefix, copy.IsSrgb, sourceTemplate, ref changedMaps);
+                        break;
+                    case RoadTextureCopyKind.ConcreteSidewalkAtlas:
+                        ReplaceConcreteSidewalkAtlasMap(textures, ruleId, cache, copy.Property,
                             copy.ExpectedPrefix, copy.IsSrgb, sourceTemplate, ref changedMaps);
                         break;
                     default:
@@ -4445,6 +4471,39 @@ namespace AutomaticTextureReplacer
             changedMaps++;
             /* Mod.Log.InfoFormat("Road TiledTransition atlas map replaced: property='{0}', source='{1}', replacement='{2}'",
                 property, original.name, replacement.name); */
+        }
+
+        private void ReplaceConcreteSidewalkAtlasMap(Dictionary<string, TextureAsset> textures, int ruleId,
+            RulePrefabCache cache, string property, string expectedPrefix, bool isSrgb,
+            Material destinationTemplate, ref int changedMaps)
+        {
+            if (!textures.TryGetValue(property, out TextureAsset original) || original == null ||
+                !original.name.StartsWith(expectedPrefix, StringComparison.Ordinal)) return;
+            var layer = new RoadAtlasTextureLayer(property, original.name, isSrgb);
+            TextureAsset replacement = GetOrCreateConcreteSidewalkAtlasTexture(ruleId, cache, original, property,
+                layer, destinationTemplate);
+            if (replacement == null) return;
+            textures[property] = replacement;
+            changedMaps++;
+            /* Mod.Log.InfoFormat("Road ConcreteSidewalk atlas map replaced: property='{0}', source='{1}', replacement='{2}'",
+                property, original.name, replacement.name); */
+        }
+
+        // The updated game keeps the sidewalk, curb and median in one shared
+        // ConcreteSidewalk map laid out like the old RoadEU atlas. Compose it
+        // per region so each area gets its own replacement source instead of
+        // tiling the sidewalk texture across the whole shared map. Regions
+        // without a registered source keep their original content.
+        private TextureAsset GetOrCreateConcreteSidewalkAtlasTexture(int ruleId, RulePrefabCache cache,
+            TextureAsset originalAtlasAsset, string property, RoadAtlasTextureLayer layer,
+            Material destinationTemplate)
+        {
+            return GetOrCreateComposedRoadAtlasTexture(ruleId, cache, originalAtlasAsset, property, layer,
+                "concrete-sidewalk", RoadAtlasRegions.RoadEu
+                    .Where(candidate => candidate.Id == "inner-curb" || candidate.Id == "sidewalk" ||
+                        candidate.Id == "outer-curb" || candidate.Id == "median")
+                    .Select(region => (region, RoadAtlasRegions.GetReplacementSourceRegionId(region.Id))),
+                destinationTemplate);
         }
 
         private TextureAsset GetOrCreateComposedRoadAtlasTexture(int ruleId, RulePrefabCache cache,
@@ -4770,11 +4829,23 @@ namespace AutomaticTextureReplacer
                     return 1f;
                 case RoadTextureScaleType.PedestrianTiledAtlas:
                     return 1f;
+                // RoadEuAtlas carries the highway sidewalk, curb and median to
+                // the RoadEU/ConcreteSidewalk atlases; these are paved 25/3
+                // times larger than the base atlas scale. The pedestrian
+                // atlases (TiledMedian, PedestrianSidewalk,
+                // TransitionTilesAtlas) keep the base atlas scale.
                 case RoadTextureScaleType.RoadEuAtlas:
-                    return 2f / 63f;
+                    return 25f / 126f;
+                // TiledMedian carries the pedestrian Tiled Median and Curb
+                // tiles of the tiled-road atlas; TransitionTilesAtlas carries
+                // the pedestrian Transition and Median End tiles. Both are
+                // pedestrian-only scale types (the highway sidewalk/curb/median
+                // go through RoadEuAtlas), so scaling them here by 1/4 does not
+                // touch the same-named highway coefficients.
                 case RoadTextureScaleType.TiledMedian:
-                case RoadTextureScaleType.PedestrianSidewalk:
                     return 1f / 4f;
+                case RoadTextureScaleType.PedestrianSidewalk:
+                    return 1f;
                 case RoadTextureScaleType.TransitionTilesAtlas:
                     return 4f / 25f;
                 default:
@@ -4937,6 +5008,25 @@ namespace AutomaticTextureReplacer
             GL.TexCoord2(u1, v1);
             GL.Vertex3(x + width, y + height, 0f);
             GL.TexCoord2(u0, v1);
+            GL.Vertex3(x, y + height, 0f);
+            GL.End();
+        }
+
+        // Same as DrawRoadAtlasQuad but with the texture axes swapped: the
+        // destination X axis samples the source V axis and the destination Y
+        // axis samples the source U axis, turning the tile by 90 degrees to
+        // match the orientation the game uses for its worldspace UVs.
+        private static void DrawRoadAtlasQuadRotated(float x, float y, float width, float height,
+            float u1, float v1)
+        {
+            GL.Begin(GL.QUADS);
+            GL.TexCoord2(0f, 0f);
+            GL.Vertex3(x, y, 0f);
+            GL.TexCoord2(0f, v1);
+            GL.Vertex3(x + width, y, 0f);
+            GL.TexCoord2(u1, v1);
+            GL.Vertex3(x + width, y + height, 0f);
+            GL.TexCoord2(u1, 0f);
             GL.Vertex3(x, y + height, 0f);
             GL.End();
         }
@@ -5179,10 +5269,17 @@ namespace AutomaticTextureReplacer
                 // scale compensation is applied in the generated texture only
                 // for regions that also have an atlas representation.
                 float tileScaleMultiplier = coefficient * appliedUvScaleMultiplier;
+                // The game samples _Worldspace* maps with UVs whose axes are
+                // swapped relative to the source texture orientation, so the
+                // replacement must be tiled rotated by 90 degrees. The tile
+                // aspect then follows the swapped source dimensions.
+                bool rotateWorldspace = destinationProperty.StartsWith("_Worldspace", StringComparison.Ordinal);
+                int tileSizeSourceWidth = rotateWorldspace ? sourceTexture.height : sourceTexture.width;
+                int tileSizeSourceHeight = rotateWorldspace ? sourceTexture.width : sourceTexture.height;
                 Vector2 tileSize = scaleType == RoadTextureScaleType.TramTrackWorldspace ||
                     scaleType == RoadTextureScaleType.BicyclePathWorldspace
-                    ? GetReplacementTextureTileSize(sourceTexture.width, sourceTexture.height, tileScaleMultiplier)
-                    : GetWorldspaceReplacementTextureTileSize(sourceTexture.width, sourceTexture.height,
+                    ? GetReplacementTextureTileSize(tileSizeSourceWidth, tileSizeSourceHeight, tileScaleMultiplier)
+                    : GetWorldspaceReplacementTextureTileSize(tileSizeSourceWidth, tileSizeSourceHeight,
                         destinationTexture.width, tileScaleMultiplier);
                 float tileHeight = tileSize.y;
                 float tileWidth = tileSize.x;
@@ -5216,8 +5313,11 @@ namespace AutomaticTextureReplacer
                         float width = Mathf.Min(tileWidth, destinationTexture.width - left);
                         if (width <= 0f) continue;
                         float sourceU1 = Mathf.Clamp01(width / tileWidth);
-                        DrawRoadAtlasQuad(left, y, width, height,
-                            0f, 0f, sourceU1, sourceV1);
+                        if (rotateWorldspace)
+                            DrawRoadAtlasQuadRotated(left, y, width, height, sourceV1, sourceU1);
+                        else
+                            DrawRoadAtlasQuad(left, y, width, height,
+                                0f, 0f, sourceU1, sourceV1);
                     }
                 }
                 GL.PopMatrix();
@@ -5417,6 +5517,13 @@ namespace AutomaticTextureReplacer
             if (!m_PrefabSystem.TryGetPrefab<NetGeometryPrefab>(prefabEntity, out NetGeometryPrefab prefab) || prefab == null)
                 return false;
             return TryGetOriginalRoadPrefabName(m_PrefabSystem.GetPrefabName(prefabEntity), out _);
+        }
+
+        private bool IsReplacementRoadPrefabOfRule(Entity prefabEntity, int ruleId)
+        {
+            foreach (RulePrefabCache cache in m_ReplacementCachesByRule.Values.Concat(m_RetiredReplacementCaches))
+                if (cache.RuleId == ruleId && cache.RoadSources.ContainsKey(prefabEntity)) return true;
+            return false;
         }
 
         private int ClearReplacementPrefabCompositionCaches(IEnumerable<Entity> replacementRoadPrefabs)

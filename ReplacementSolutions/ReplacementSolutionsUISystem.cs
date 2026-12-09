@@ -46,6 +46,7 @@ namespace AutomaticTextureReplacer
         private ValueBinding<bool> m_RoadPickerOpen;
         private ValueBinding<string> m_RoadPickerContext;
         private ValueBinding<string> m_RoadPickerCollapsedGroups;
+        private ValueBinding<int> m_RulesScrollY;
         private ValueBinding<int> m_RoadPickerX;
         private ValueBinding<int> m_RoadPickerY;
         private ValueBinding<int> m_RoadPickerWidth;
@@ -251,6 +252,7 @@ namespace AutomaticTextureReplacer
             AddBinding(m_RoadPickerOpen = new ValueBinding<bool>("replacementsolutions", "roadPickerOpen", settings?.RoadPickerOpen ?? false));
             AddBinding(m_RoadPickerContext = new ValueBinding<string>("replacementsolutions", "roadPickerContext", settings?.RoadPickerContextJson ?? "{}"));
             AddBinding(m_RoadPickerCollapsedGroups = new ValueBinding<string>("replacementsolutions", "roadPickerCollapsedGroups", settings?.RoadPickerCollapsedGroupsJson ?? "{}"));
+            AddBinding(m_RulesScrollY = new ValueBinding<int>("replacementsolutions", "rulesScrollY", settings?.RulesScrollY ?? 0));
             AddBinding(m_RoadPickerX = new ValueBinding<int>("replacementsolutions", "roadPickerX", settings?.RoadPickerX ?? -1));
             AddBinding(m_RoadPickerY = new ValueBinding<int>("replacementsolutions", "roadPickerY", settings?.RoadPickerY ?? -1));
             AddBinding(m_RoadPickerWidth = new ValueBinding<int>("replacementsolutions", "roadPickerWidth", settings?.RoadPickerWidth ?? -1));
@@ -393,6 +395,7 @@ namespace AutomaticTextureReplacer
             AddBinding(new TriggerBinding<string>("replacementsolutions", "setRoadPickerPosition", SetRoadPickerPosition));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "setRoadPickerSize", SetRoadPickerSize));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "saveRoadPickerCollapsedGroups", SetRoadPickerCollapsedGroups));
+            AddBinding(new TriggerBinding<string>("replacementsolutions", "setRulesScrollY", SetRulesScrollY));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "replaceRoads", ReplaceRoads));
             AddBinding(new TriggerBinding("replacementsolutions", "revertAllRoads", RevertAllRoads));
             AddBinding(new TriggerBinding<bool>("replacementsolutions", "setAlsoNewRoads", SetAlsoNewRoads));
@@ -843,6 +846,15 @@ namespace AutomaticTextureReplacer
             m_RoadPickerCollapsedGroups.Update(Mod.Settings.RoadPickerCollapsedGroupsJson);
         }
 
+        private void SetRulesScrollY(string value)
+        {
+            if (Mod.Settings == null || !int.TryParse(value, out int scrollY) || scrollY < 0) return;
+            if (Mod.Settings.RulesScrollY == scrollY) return;
+            Mod.Settings.RulesScrollY = scrollY;
+            Mod.Settings.ApplyAndSave();
+            m_RulesScrollY.Update(scrollY);
+        }
+
         private void ReplaceRoads(string requestedRuleId)
         {
             if (!int.TryParse(requestedRuleId, out int ruleId))
@@ -1229,7 +1241,11 @@ namespace AutomaticTextureReplacer
                     areaEntries.Add(new Dictionary<string, string>
                     {
                         ["id"] = region.Id,
-                        ["name"] = region.Name,
+                        // On the road (highway) catalog the median area is shown as
+                        // "Median End"; the pedestrian catalog keeps "Median".
+                        ["name"] = catalogId == RoadAtlasRegions.RoadEuCatalogId && region.Id == "median"
+                            ? "Median End"
+                            : region.Name,
                         ["x"] = region.X.ToString(),
                         ["y"] = region.Y.ToString(),
                         ["width"] = region.Width.ToString(),

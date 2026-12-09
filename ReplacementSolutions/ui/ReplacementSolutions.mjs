@@ -133,6 +133,7 @@ const register = (moduleRegistry) => {
   const roadPickerOpen$ = bindValue("replacementsolutions", "roadPickerOpen", false);
   const roadPickerContext$ = bindValue("replacementsolutions", "roadPickerContext", "{}");
   const roadPickerCollapsedGroups$ = bindValue("replacementsolutions", "roadPickerCollapsedGroups", "{}");
+  const rulesScrollY$ = bindValue("replacementsolutions", "rulesScrollY", 0);
   const roadPickerX$ = bindValue("replacementsolutions", "roadPickerX", -1);
   const roadPickerY$ = bindValue("replacementsolutions", "roadPickerY", -1);
   const roadPickerWidth$ = bindValue("replacementsolutions", "roadPickerWidth", -1);
@@ -1053,6 +1054,7 @@ const register = (moduleRegistry) => {
     const alsoNewRoads = useValue(alsoNewRoads$);
     const replacementScope = useValue(replacementScope$);
     const savedActiveTab = useValue(activeMainTab$);
+    const savedRulesScrollY = useValue(rulesScrollY$);
     const alsoNewSurfaceBuildings = useValue(alsoNewSurfaceBuildings$);
     const alsoNewIndustryAreas = useValue(alsoNewIndustryAreas$);
     // const roadReplacementPhase = useValue(roadReplacementPhase$);
@@ -1087,6 +1089,36 @@ const register = (moduleRegistry) => {
     React.useEffect(() => {
       setActiveTab(["areas", "roads"].includes(savedActiveTab) ? savedActiveTab : "surfaces");
     }, [savedActiveTab]);
+    // Remember the rules list scroll position: restore it when the dialog
+    // opens (also after a game restart) and save it while the user scrolls.
+    const savedRulesScrollYRef = React.useRef(savedRulesScrollY);
+    savedRulesScrollYRef.current = savedRulesScrollY;
+    React.useEffect(() => {
+      if (!open) return undefined;
+      const scrollArea = rulesScrollRef.current;
+      if (!scrollArea) return undefined;
+      const applyRestore = () => {
+        const target = Math.max(0, savedRulesScrollYRef.current || 0);
+        if (target > 0 && rulesScrollRef.current) rulesScrollRef.current.scrollTop = target;
+      };
+      const restoreFrame = window.requestAnimationFrame(applyRestore);
+      const restoreTimer = window.setTimeout(applyRestore, 250);
+      let saveTimer = 0;
+      let lastScrollTop = Math.max(0, savedRulesScrollYRef.current || 0);
+      const saveScroll = () => {
+        lastScrollTop = Math.max(0, Math.round(scrollArea.scrollTop || 0));
+        if (saveTimer) window.clearTimeout(saveTimer);
+        saveTimer = window.setTimeout(() => trigger("replacementsolutions", "setRulesScrollY", String(lastScrollTop)), 400);
+      };
+      scrollArea.addEventListener("scroll", saveScroll);
+      return () => {
+        window.cancelAnimationFrame(restoreFrame);
+        window.clearTimeout(restoreTimer);
+        scrollArea.removeEventListener("scroll", saveScroll);
+        if (saveTimer) window.clearTimeout(saveTimer);
+        if (lastScrollTop > 0) trigger("replacementsolutions", "setRulesScrollY", String(lastScrollTop));
+      };
+    }, [open]);
     const catalog = React.useMemo(() => {
       try {
         return JSON.parse(catalogJson || "[]");

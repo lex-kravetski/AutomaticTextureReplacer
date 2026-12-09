@@ -64,6 +64,11 @@ namespace AutomaticTextureReplacer
         [SettingsUIHidden]
         public string RoadPickerCollapsedGroupsJson { get; set; } = "{}";
 
+        // Scroll position of the rules list in the main dialog, remembered
+        // between openings of the dialog and across game restarts.
+        [SettingsUIHidden]
+        public int RulesScrollY { get; set; } = 0;
+
         [SettingsUIHidden]
         public int RoadPickerX { get; set; } = -1;
 
@@ -184,6 +189,7 @@ namespace AutomaticTextureReplacer
             RoadPickerOpen = false;
             RoadPickerContextJson = "{}";
             RoadPickerCollapsedGroupsJson = "{}";
+            RulesScrollY = 0;
             RoadPickerX = -1;
             RoadPickerY = -1;
             RoadPickerWidth = -1;

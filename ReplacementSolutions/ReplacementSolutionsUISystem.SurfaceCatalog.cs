@@ -386,6 +386,21 @@ namespace AutomaticTextureReplacer
                     normalTexture = LoadCustomSurfaceTexture(set.NormalPath, "Normal", linear: true);
                     maskTexture = LoadCustomSurfaceTexture(set.MaskPath, "Mask", linear: true);
 
+                    // Custom normal maps are frequently authored in the OpenGL
+                    // (+Y up) encoding, while the game expects its own packing.
+                    // Run them through the same encoding check and correction
+                    // used for mod surface normals.
+                    if (normalTexture != null &&
+                        SurfaceTextureGpu.HasIncorrectNormalAtCenter(normalTexture, out _))
+                    {
+                        Texture2D fixedNormal = SurfaceTextureGpu.TransformIncorrectNormal(normalTexture);
+                        if (fixedNormal != null)
+                        {
+                            UnityEngine.Object.Destroy(normalTexture);
+                            normalTexture = fixedNormal;
+                        }
+                    }
+
                     TextureAsset colorAsset = AddCustomSurfaceTextureAsset(surfaceKey + "/_BaseColorMap", colorTexture);
                     TextureAsset normalAsset = normalTexture != null
                         ? AddCustomSurfaceTextureAsset(surfaceKey + "/_NormalMap", normalTexture)

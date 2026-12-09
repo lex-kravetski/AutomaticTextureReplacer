@@ -114,6 +114,13 @@ namespace AutomaticTextureReplacer
         public const string RoadTransitionBaseColorPrefix = "RoadTransition_BaseColor_";
         public const string RoadTransitionNormalPrefix = "RoadTransition_Normal_";
         public const string RoadTransitionMaskPrefix = "RoadTransition_MaskMap_";
+        // The updated game stores the sidewalk, curb and median appearance in
+        // one shared ConcreteSidewalk map that reuses the RoadEU atlas UV
+        // layout. These prefixes identify that shared atlas so it can be
+        // composed per-region instead of tiled with the sidewalk source.
+        public const string ConcreteSidewalkBaseColorPrefix = "ConcreteSidewalk_BaseColor";
+        public const string ConcreteSidewalkNormalPrefix = "ConcreteSidewalk_Normal";
+        public const string ConcreteSidewalkMaskPrefix = "ConcreteSidewalk_MaskMap";
         public const string DefiningTexturePrefix = RoadEuBaseColorPrefix;
 
         // Small Road inventory: include only TextureAssets whose names begin with RoadEU_.
@@ -320,10 +327,12 @@ namespace AutomaticTextureReplacer
 
         // A pedestrian street has the same replaceable road parts as a normal
         // road. TiledRoad and TiledMedian are included as pedestrian-street
-        // surfaces.
+        // surfaces. The roadway area is not offered for pedestrian streets, and
+        // the icon order below is the order shown in the rule rows.
         public static readonly IReadOnlyList<RoadAtlasRegion> PedestrianStreetRegions =
-            new[] { "roadway", "tiled", "sidewalk", "inner-curb", "grass", "median", "tiled-median",
-                    "tiled-transition-median-end", "tiled-transition-roadway" }
+            new[] { "tiled", "grass", "tiled-median", "inner-curb",
+                    "tiled-transition-median-end", "tiled-transition-roadway",
+                    "sidewalk", "median" }
                 .Select(FindRegion)
                 .Where(region => region != null)
                 .ToList();
