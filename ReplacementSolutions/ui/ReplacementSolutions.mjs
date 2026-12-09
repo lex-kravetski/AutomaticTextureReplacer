@@ -1132,7 +1132,12 @@ const register = (moduleRegistry) => {
     const showRevertAllButton = useValue(showRevertAllButton$);
     const alsoNewRoads = useValue(alsoNewRoads$);
     const replacementScope = useValue(replacementScope$);
-    const pickerIsOpen = useValue(surfacePickerOpen$) || useValue(roadPickerOpen$);
+    // Both useValue calls must run on every render: with `a() || b()` the
+    // second hook is skipped whenever the first is true, which changes the
+    // hook count and crashes React (minified error #311).
+    const surfacePickerIsOpen = useValue(surfacePickerOpen$);
+    const roadPickerIsOpen = useValue(roadPickerOpen$);
+    const pickerIsOpen = surfacePickerIsOpen || roadPickerIsOpen;
     const savedActiveTab = useValue(activeMainTab$);
     const savedRulesScrollY = useValue(rulesScrollY$);
     const alsoNewSurfaceBuildings = useValue(alsoNewSurfaceBuildings$);
