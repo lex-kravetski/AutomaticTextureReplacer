@@ -325,6 +325,24 @@ const register = (moduleRegistry) => {
       Object.prototype.hasOwnProperty.call(parameters.edgeNoiseScales || {}, surfaceId) ||
       Object.prototype.hasOwnProperty.call(parameters.baseColors || {}, surfaceId);
   };
+  // COUI's scrollable does not expose scrollIntoView on the rows it renders,
+  // so the offset is computed by hand from the two client rectangles.
+  const scrollRowIntoView = (scrollArea, row) => {
+    const areaRect = scrollArea.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const margin = 12;
+    let delta = 0;
+    if (rowRect.top < areaRect.top + margin) delta = rowRect.top - areaRect.top - margin;
+    else if (rowRect.bottom > areaRect.bottom - margin) delta = rowRect.bottom - areaRect.bottom + margin;
+    if (delta !== 0) scrollArea.scrollTop += delta;
+  };
+  const flashRuleRow = (row) => {
+    row.classList.remove("atrRuleRowFlash");
+    // Restarting the animation needs a reflow between removing and adding it.
+    void row.offsetWidth;
+    row.classList.add("atrRuleRowFlash");
+    window.setTimeout(() => row.classList.remove("atrRuleRowFlash"), 1400);
+  };
   const edgeNoiseClipPath = (percent) => {
     const strength = Math.max(0, Math.min(10, Number(percent) || 0)) / 10;
     if (strength <= 0) return "none";
@@ -1210,7 +1228,10 @@ const register = (moduleRegistry) => {
     }, [open]);
     // When the picker that opened for a freshly added rule closes, scroll the
     // rules list to that rule and flash its row so it is easy to spot. A rule
-    // dropped through Cancel has no row and is simply skipped.
+    // dropped through Cancel has no row and is simply skipped. The row's final
+    // place is only known once the applied selection arrives through the
+    // binding (a road rule joins the group of its road type), so retry until
+    // it shows up, expanding the group first if the player had it collapsed.
     const pendingScrollRuleId = React.useRef(null);
     const prevPickerIsOpen = React.useRef(pickerIsOpen);
     React.useEffect(() => {
@@ -1220,23 +1241,25 @@ const register = (moduleRegistry) => {
       const ruleId = pendingScrollRuleId.current;
       pendingScrollRuleId.current = null;
       if (ruleId == null) return;
-      window.requestAnimationFrame(() => {
+      const timers = [];
+      const attempt = (remaining) => {
         const scrollArea = rulesScrollRef.current;
-        if (!scrollArea) return;
-        const row = scrollArea.querySelector('[data-rule-id="' + ruleId + '"]');
-        if (!row) return;
-        row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        // The rules list re-renders when the applied selection arrives through
-        // the binding, which drops a class added too early; flash a little
-        // later and re-query the row in case it was replaced meanwhile.
-        window.setTimeout(() => {
-          const target = rulesScrollRef.current &&
-            rulesScrollRef.current.querySelector('[data-rule-id="' + ruleId + '"]');
-          if (!target) return;
-          target.classList.add("atrRuleRowFlash");
-          window.setTimeout(() => target.classList.remove("atrRuleRowFlash"), 1600);
-        }, 250);
-      });
+        const row = scrollArea && scrollArea.querySelector('[data-rule-id="' + ruleId + '"]');
+        if (row) {
+          scrollRowIntoView(scrollArea, row);
+          flashRuleRow(row);
+          return;
+        }
+        if (remaining <= 0) return;
+        const group = roadRuleGroupsRef.current.find((entry) =>
+          entry.entries.some((item) => String(item.rule.id) === String(ruleId)));
+        if (group && collapsedRoadRuleGroupsRef.current[group.name]) {
+          persistCollapsedRoadGroups({ ...collapsedRoadRuleGroupsRef.current, [group.name]: false });
+        }
+        timers.push(window.setTimeout(() => attempt(remaining - 1), 250));
+      };
+      attempt(12);
+      return () => timers.forEach((timer) => window.clearTimeout(timer));
     }, [pickerIsOpen, open]);
     // Restore collapsed road rule groups from the settings when the dialog
     // opens, until the player toggles a group in this session.
@@ -1291,6 +1314,12 @@ const register = (moduleRegistry) => {
       });
       return Array.from(grouped, ([name, entries]) => ({ name, entries }));
     }, [roadRules, roadCatalogById]);
+    // Mirrored into refs so the scroll-to-rule effect (which runs outside
+    // render) can find a freshly added rule's group without re-subscribing.
+    const roadRuleGroupsRef = React.useRef(roadRuleGroups);
+    roadRuleGroupsRef.current = roadRuleGroups;
+    const collapsedRoadRuleGroupsRef = React.useRef(collapsedRoadRuleGroups);
+    collapsedRoadRuleGroupsRef.current = collapsedRoadRuleGroups;
     const setAllRoadGroupsCollapsed = (collapsed) => {
       const next = {};
       roadRuleGroups.forEach((group) => { next[group.name] = collapsed; });
@@ -1482,10 +1511,9 @@ const register = (moduleRegistry) => {
       else if (isAreas) persistAreaRules(nextRules);
       else persistRules(nextRules);
       pendingScrollRuleId.current = newRule.id;
-      window.requestAnimationFrame(() => {
-        const scrollArea = rulesScrollRef.current;
-        if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
-      });
+      // The row's final position is not known yet: a road rule lands in the
+      // group of its road type, which is only picked in the picker that opens
+      // below. Scrolling happens once the picker closes and the row exists.
       // A freshly added rule is meaningless without a source: open the matching
       // picker right away and drop the rule again if the player cancels it.
       if (isRoads) {

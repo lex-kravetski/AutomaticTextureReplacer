@@ -36,8 +36,8 @@
 .atrRuleGroupHeader .atrPickerGroupCount{margin-left:auto}
 .atrRuleRow{display:flex!important;min-width:0;width:100%;margin:3rem 2rem;box-sizing:border-box;flex-direction:row!important;align-items:flex-start!important;gap:10rem;padding:8rem;border:1rem solid rgba(175,211,228,.28);border-radius:3rem;background:rgba(43,72,91,.5)!important;color:rgba(239,248,252,.92)}
 .atrRuleRowAlternate{background:rgba(66,101,121,.48)!important}
-@keyframes atrRuleRowFlash{0%,100%{box-shadow:0 0 0rem 0rem rgba(85,191,217,0)}25%,75%{box-shadow:0 0 18rem 2rem rgba(85,191,217,.95);border-color:#55bfd9}}
-.atrRuleRowFlash{animation:atrRuleRowFlash 800ms ease-in-out 2}
+@keyframes atrRuleRowFlash{0%{box-shadow:0 0 0rem 0rem rgba(85,191,217,0)}30%,60%{box-shadow:0 0 18rem 2rem rgba(85,191,217,.95);border-color:#55bfd9}100%{box-shadow:0 0 0rem 0rem rgba(85,191,217,0)}}
+.atrRuleRowFlash{animation:atrRuleRowFlash 1100ms ease-in-out 1}
 .atrRuleLeftCell{display:flex;min-width:0;flex:1 1 0;flex-direction:row;align-items:flex-start!important;gap:8rem}
 .atrSurfaceGroup,.atrRuleActions,.atrHeaderSource{display:flex;flex-direction:row;align-items:flex-start;gap:8rem;white-space:nowrap}
 .atrRuleSurfaceCell{display:flex;min-width:0;flex:1 1 0;flex-direction:row;align-items:flex-start;gap:8rem;white-space:normal}
