@@ -132,7 +132,6 @@ const register = (moduleRegistry) => {
   const roadReplacementPhase$ = bindValue("replacementsolutions", "roadReplacementPhase", "Replace");
   const roadPickerOpen$ = bindValue("replacementsolutions", "roadPickerOpen", false);
   const roadPickerContext$ = bindValue("replacementsolutions", "roadPickerContext", "{}");
-  const roadPickerCollapsedGroups$ = bindValue("replacementsolutions", "roadPickerCollapsedGroups", "{}");
   const rulesScrollY$ = bindValue("replacementsolutions", "rulesScrollY", 0);
   const roadPickerX$ = bindValue("replacementsolutions", "roadPickerX", -1);
   const roadPickerY$ = bindValue("replacementsolutions", "roadPickerY", -1);
@@ -618,7 +617,6 @@ const register = (moduleRegistry) => {
       baseColors: readParameterMap(useValue(surfaceBaseColorsJson$)),
     };
     const surfaceCollapsedGroupsJson = useValue(surfacePickerCollapsedGroups$);
-    const roadCollapsedGroupsJson = useValue(roadPickerCollapsedGroups$);
     const surfaceX = useValue(surfacePickerX$);
     const surfaceY = useValue(surfacePickerY$);
     const surfaceWidth = useValue(surfacePickerWidth$);
@@ -627,7 +625,10 @@ const register = (moduleRegistry) => {
     const roadY = useValue(roadPickerY$);
     const roadWidth = useValue(roadPickerWidth$);
     const roadHeight = useValue(roadPickerHeight$);
-    const collapsedGroupsJson = isRoadPicker ? roadCollapsedGroupsJson : surfaceCollapsedGroupsJson;
+    // Only the surface picker has collapsible groups: the road type picker is a
+    // flat grid, so its collapsed state always comes from the surface picker
+    // settings (ReplacementSolutions.coc).
+    const collapsedGroupsJson = surfaceCollapsedGroupsJson;
     const savedX = isRoadPicker ? roadX : surfaceX;
     const savedY = isRoadPicker ? roadY : surfaceY;
     const savedWidth = isRoadPicker ? roadWidth : surfaceWidth;
@@ -647,6 +648,9 @@ const register = (moduleRegistry) => {
     const roadsRulesJson = useValue(roadRulesJson$);
     const [selectedIds, setSelectedIds] = React.useState(() => new Set());
     const [collapsedGroups, setCollapsedGroups] = React.useState({});
+    // Set once the player toggles a group themselves, so the value echoed back
+    // by the save trigger cannot overwrite the state they just changed.
+    const groupsToggledByPlayer = React.useRef(false);
     const [filterText, setFilterText] = React.useState("");
     const lastSelection = React.useRef(null);
     const pendingShiftClick = React.useRef(false);
@@ -726,19 +730,50 @@ const register = (moduleRegistry) => {
         });
     }, [pickerCatalog, pickerContext.kind, targetPicker, filterText]);
     React.useEffect(() => {
-      if (open) {
-        // Keep selections that are currently filtered out. They remain part of the rule
-        // and can be removed later by enabling their category in mod settings.
-        setSelectedIds(new Set(pickerContext.selectedIds || []));
-        try {
-          setCollapsedGroups(JSON.parse(collapsedGroupsJson || "{}"));
-        } catch (error) {
-          /* console.error("[ReplacementSolutions] Invalid collapsed groups state", error); */;
-          setCollapsedGroups({});
-        }
-        lastSelection.current = null;
+      if (!open) {
+        groupsToggledByPlayer.current = false;
+        return;
       }
-    }, [open, pickerContext, collapsedGroupsJson]);
+      // Keep selections that are currently filtered out. They remain part of the rule
+      // and can be removed later by enabling their category in mod settings.
+      setSelectedIds(new Set(pickerContext.selectedIds || []));
+      groupsToggledByPlayer.current = false;
+      lastSelection.current = null;
+    }, [open, contextJson, pickerContext]);
+    React.useEffect(() => {
+      if (!open) return;
+      // The collapsed groups live in the mod settings file
+      // (ReplacementSolutions.coc). Load them when the dialog opens, and keep
+      // loading them until the player toggles a group, so a value arriving
+      // just after the dialog is shown is not missed.
+      if (groupsToggledByPlayer.current) return;
+      try {
+        setCollapsedGroups(JSON.parse(collapsedGroupsJson || "{}"));
+      } catch (error) {
+        /* console.error("[ReplacementSolutions] Invalid collapsed groups state", error); */;
+        setCollapsedGroups({});
+      }
+    }, [open, collapsedGroupsJson]);
+    // When the picker closes, dismiss any tooltip still showing for the tile
+    // that was hovered. The picker stays mounted (display:none), so COUI keeps
+    // the tooltip until the pointer moves; a synthetic pointer move clears it.
+    React.useEffect(() => {
+      if (open) return;
+      const dismiss = () => {
+        try {
+          document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+          window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+        } catch (error) {
+          /* console.error("[ReplacementSolutions] Failed to dismiss lingering tooltip", error); */
+        }
+      };
+      const frame = window.requestAnimationFrame(dismiss);
+      const timer = window.setTimeout(dismiss, 60);
+      return () => {
+        window.cancelAnimationFrame(frame);
+        window.clearTimeout(timer);
+      };
+    }, [open]);
 
     const initialWidth = savedWidth < 0 ? Math.round(window.innerWidth * 0.5) : savedWidth;
     const defaultTopMargin = Math.round(window.innerHeight * 0.05);
@@ -810,8 +845,28 @@ const register = (moduleRegistry) => {
     };
     const closePicker = () => trigger("replacementsolutions", isRoadPicker ? "closeRoadPicker" : "closeSurfacePicker");
     const singleSelection = pickerContext.selectionMode === "single";
-    const applySelection = () => {
-      const selectedIdsArray = Array.from(selectedIds);
+    // The road type picker and the road area texture picker confirm on click:
+    // choosing an entry applies it immediately and closes the dialog.
+    const pickOnTileClick = isRoadPicker
+      || (pickerContext.kind === "roads" && pickerContext.side === "target" && !!pickerContext.areaId);
+    const cancelPicker = () => {
+      // A road rule created just now is dropped again when the player cancels
+      // the road type picker instead of being kept with an empty road type.
+      if (pickerContext.pendingRuleId != null) {
+        try {
+          const rules = JSON.parse(roadsRulesJson || "[]");
+          trigger("replacementsolutions", "saveRoadRules", JSON.stringify(
+            rules.filter((rule) => String(rule.id) !== String(pickerContext.pendingRuleId))));
+        } catch (error) {
+          /* console.error("[ReplacementSolutions] Failed to cancel pending road rule", error); */
+        }
+      }
+      closePicker();
+    };
+    const applySelection = (explicitSelection) => {
+      const selectedIdsArray = explicitSelection instanceof Set
+        ? Array.from(explicitSelection)
+        : Array.from(selectedIds);
       const isRoadRulesContext = pickerContext.kind === "roads";
       if (isRoadRulesContext && pickerContext.side === "target" && pickerContext.areaId) {
         try {
@@ -892,8 +947,9 @@ const register = (moduleRegistry) => {
     const setAllGroupsCollapsed = (collapsed) => {
       const next = {};
       groups.forEach((group) => { next[group.name] = collapsed; });
+      groupsToggledByPlayer.current = true;
       setCollapsedGroups(next);
-      trigger("replacementsolutions", isRoadPicker ? "saveRoadPickerCollapsedGroups" : "saveSurfacePickerCollapsedGroups", JSON.stringify(next));
+      trigger("replacementsolutions", "saveSurfacePickerCollapsedGroups", JSON.stringify(next));
     };
     const renderTile = (group, surface, index) => {
       const selected = selectedIds.has(surface.id);
@@ -923,7 +979,13 @@ const register = (moduleRegistry) => {
         if (event.button === 0) pendingShiftClick.current = event.shiftKey;
       };
       const suppressBrowserContextMenu = (event) => event.preventDefault();
-      const handleSelect = () => selectSurface(group, index, surface, pendingShiftClick.current);
+      const handleSelect = () => {
+        if (pickOnTileClick) {
+          applySelection(new Set([surface.id]));
+          return;
+        }
+        selectSurface(group, index, surface, pendingShiftClick.current);
+      };
       const tileClassName = "atrSurfaceTile" + (selected ? " atrSurfaceTileSelected" : "");
       const tile = ui.Button
         ? h(ui.Button, {
@@ -943,7 +1005,10 @@ const register = (moduleRegistry) => {
           title: surface.name,
         },
           tileContents);
-      return ui.Tooltip && !scaleEditorOpen
+      // The picker stays mounted (display:none) when closed, so the tooltip
+      // wrapper must be dropped as soon as it closes; otherwise the tooltip of
+      // the tile that was hovered lingers until the mouse moves again.
+      return ui.Tooltip && !scaleEditorOpen && open
         ? h(ui.Tooltip, { key: surface.id, tooltip, delayTime: 0, hideOnInteraction: false }, tile)
         : h("div", { key: surface.id, title: surface.name }, tile);
     };
@@ -951,8 +1016,9 @@ const register = (moduleRegistry) => {
       const collapsed = !!collapsedGroups[group.name];
       const toggle = () => {
         const next = { ...collapsedGroups, [group.name]: !collapsedGroups[group.name] };
+        groupsToggledByPlayer.current = true;
         setCollapsedGroups(next);
-        trigger("replacementsolutions", isRoadPicker ? "saveRoadPickerCollapsedGroups" : "saveSurfacePickerCollapsedGroups", JSON.stringify(next));
+        trigger("replacementsolutions", "saveSurfacePickerCollapsedGroups", JSON.stringify(next));
       };
       const groupToggle = h("div", {
         className: "atrPickerGroupToggle",
@@ -980,16 +1046,21 @@ const register = (moduleRegistry) => {
       width: dimensions.width + "px",
       height: dimensions.height + "px",
     };
-    const groupControls = h("div", {
+    // The road type picker has no groups and no deselect: clicking a road applies
+    // it and closes the dialog, so the whole top control row is hidden there.
+    const groupControls = isRoadPicker ? null : h("div", {
       className: "atrPickerGlobalActions",
       style: { gap: `${8 * spacingScale}rem` },
     },
-    !isRoadPicker && button("Expand all", () => setAllGroupsCollapsed(false), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
-    !isRoadPicker && button("Collapse all", () => setAllGroupsCollapsed(true), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
+    button("Expand all", () => setAllGroupsCollapsed(false), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
+    button("Collapse all", () => setAllGroupsCollapsed(true), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
     button(singleSelection ? "Deselect" : "Deselect all", () => {
       if (singleSelection) {
         setSelectedIds(new Set());
         lastSelection.current = null;
+        // In the road area texture picker, deselecting means the default texture:
+        // apply the empty selection and close the dialog right away.
+        if (pickOnTileClick) applySelection(new Set());
         return;
       }
       setSelectedIds((current) => {
@@ -1016,8 +1087,8 @@ const register = (moduleRegistry) => {
         onClick: () => setFilterText(""),
       }, "×"));
     const footer = h("div", { className: "atrPickerFooter" },
-      button("Apply", applySelection, "primary"),
-      button("Cancel", closePicker, "flat"));
+      button("Apply", () => applySelection(), "primary"),
+      button("Cancel", cancelPicker, "flat"));
     const body = h("div", { className: "atrPickerBody", style: { fontSize: scaledFontSize } },
       groupControls,
       filterControl,
@@ -1037,7 +1108,7 @@ const register = (moduleRegistry) => {
         contentClassName: "atrPickerPanelContent",
       header: h("div", { className: "atrDialogHeader atrPickerHeader", onMouseDownCapture: beginDrag },
         isRoadPicker ? "Select a road" : pickerContext.kind === "areas" && pickerContext.side === "source" ? "Select a special industry" : "Select a surface"),
-        onClose: closePicker,
+        onClose: cancelPicker,
       }, body), resizeCorners);
   };
 
@@ -1341,6 +1412,18 @@ const register = (moduleRegistry) => {
         const scrollArea = rulesScrollRef.current;
         if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
       });
+      if (isRoads) {
+        // A road rule is meaningless without a road type: ask for it right away
+        // and drop the rule again if the player cancels the picker.
+        trigger("replacementsolutions", "openRoadPicker", JSON.stringify({
+          rowId: newRule.id,
+          side: "source",
+          kind: "roads",
+          selectionMode: "single",
+          selectedIds: [],
+          pendingRuleId: newRule.id,
+        }));
+      }
     };
 
     const activeRules = activeTab === "areas" ? areaRules : rules;
@@ -1465,7 +1548,7 @@ const register = (moduleRegistry) => {
       tabs,
       h("div", { className: "atrRulesToolbar" },
         h("div", { className: "atrRulesToolbarLeft" },
-            createButton("Replace All", () => trigger("replacementsolutions", replacementTrigger, ""), {
+          !isRoadsTab && createButton("Replace All", () => trigger("replacementsolutions", replacementTrigger, ""), {
             variant: "primary",
             fontSize: scaledFontSize,
             style: BUTTON_STYLE.standard,
