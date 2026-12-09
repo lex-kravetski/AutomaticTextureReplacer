@@ -137,6 +137,7 @@ const register = (moduleRegistry) => {
   const roadPickerY$ = bindValue("replacementsolutions", "roadPickerY", -1);
   const roadPickerWidth$ = bindValue("replacementsolutions", "roadPickerWidth", -1);
   const roadPickerHeight$ = bindValue("replacementsolutions", "roadPickerHeight", -1);
+  const roadPickerCollapsedGroups$ = bindValue("replacementsolutions", "roadPickerCollapsedGroups", "{}");
   const surfacePickerOpen$ = bindValue("replacementsolutions", "surfacePickerOpen", false);
   const surfacePickerCollapsedGroups$ = bindValue("replacementsolutions", "surfacePickerCollapsedGroups", "{}");
   const surfacePickerX$ = bindValue("replacementsolutions", "surfacePickerX", -1);
@@ -490,6 +491,7 @@ const register = (moduleRegistry) => {
 
     return h("div", {
       className: "atrRuleRow" + (rowIndex % 2 ? " atrRuleRowAlternate" : ""),
+      "data-rule-id": rule.id,
     },
     h("div", { className: "atrRuleLeftCell" }, checkbox, surfaces(ruleKind === "areas" ? "Edit source industries" : "Edit source surfaces", "source")),
     surfaces("Edit replacement surfaces", "target"),
@@ -589,7 +591,7 @@ const register = (moduleRegistry) => {
       return h("div", { key: area.id, className: "atrRoadAreaSlot" }, tooltipTile,
         h("span", { className: "atrRoadAreaLabel" }, area.name));
     });
-    return h("div", { className: "atrRuleRow atrRoadRuleRow" + (rowIndex % 2 ? " atrRuleRowAlternate" : "") },
+    return h("div", { className: "atrRuleRow atrRoadRuleRow" + (rowIndex % 2 ? " atrRuleRowAlternate" : ""), "data-rule-id": rule.id },
       h("div", { className: "atrRuleLeftCell" }, checkbox, roadIcons()),
       h("div", { className: "atrRoadAreaSlots" }, areaTiles),
       h("div", { className: "atrRuleActions" },
@@ -850,15 +852,18 @@ const register = (moduleRegistry) => {
     const pickOnTileClick = isRoadPicker
       || (pickerContext.kind === "roads" && pickerContext.side === "target" && !!pickerContext.areaId);
     const cancelPicker = () => {
-      // A road rule created just now is dropped again when the player cancels
-      // the road type picker instead of being kept with an empty road type.
+      // A rule created just now is dropped again when the player cancels the
+      // picker that opened for it, instead of being kept with an empty source.
       if (pickerContext.pendingRuleId != null) {
+        const kind = pickerContext.kind;
+        const json = kind === "roads" ? roadsRulesJson : (kind === "areas" ? areaRulesJson : rulesJson);
+        const saveTrigger = kind === "roads" ? "saveRoadRules" : (kind === "areas" ? "saveAreaRules" : "saveRules");
         try {
-          const rules = JSON.parse(roadsRulesJson || "[]");
-          trigger("replacementsolutions", "saveRoadRules", JSON.stringify(
+          const rules = JSON.parse(json || "[]");
+          trigger("replacementsolutions", saveTrigger, JSON.stringify(
             rules.filter((rule) => String(rule.id) !== String(pickerContext.pendingRuleId))));
         } catch (error) {
-          /* console.error("[ReplacementSolutions] Failed to cancel pending road rule", error); */
+          /* console.error("[ReplacementSolutions] Failed to cancel pending rule", error); */
         }
       }
       closePicker();
@@ -1035,7 +1040,10 @@ const register = (moduleRegistry) => {
         header,
         collapsed ? null : h("div", { className: "atrSurfaceGrid" }, group.surfaces.map((surface, index) => renderTile(group, surface, index))));
     });
-    const sections = isRoadPicker
+    // The special industry picker is a flat list too: no groups, no
+    // expand/collapse controls (multi-select stays, so Deselect all remains).
+    const isAreaSourcePicker = pickerContext.kind === "areas" && pickerContext.side === "source";
+    const sections = (isRoadPicker || isAreaSourcePicker)
       ? h("div", { className: "atrSurfaceGrid atrRoadPickerFlatGrid" },
         groups.flatMap((group) => group.surfaces.map((surface, index) => renderTile(group, surface, index))))
       : groupedSections;
@@ -1052,8 +1060,8 @@ const register = (moduleRegistry) => {
       className: "atrPickerGlobalActions",
       style: { gap: `${8 * spacingScale}rem` },
     },
-    button("Expand all", () => setAllGroupsCollapsed(false), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
-    button("Collapse all", () => setAllGroupsCollapsed(true), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
+    isAreaSourcePicker ? null : button("Expand all", () => setAllGroupsCollapsed(false), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
+    isAreaSourcePicker ? null : button("Collapse all", () => setAllGroupsCollapsed(true), "flat", "atrPickerGlobalButton", BUTTON_STYLE.pickerGlobal),
     button(singleSelection ? "Deselect" : "Deselect all", () => {
       if (singleSelection) {
         setSelectedIds(new Set());
@@ -1124,6 +1132,7 @@ const register = (moduleRegistry) => {
     const showRevertAllButton = useValue(showRevertAllButton$);
     const alsoNewRoads = useValue(alsoNewRoads$);
     const replacementScope = useValue(replacementScope$);
+    const pickerIsOpen = useValue(surfacePickerOpen$) || useValue(roadPickerOpen$);
     const savedActiveTab = useValue(activeMainTab$);
     const savedRulesScrollY = useValue(rulesScrollY$);
     const alsoNewSurfaceBuildings = useValue(alsoNewSurfaceBuildings$);
@@ -1155,6 +1164,10 @@ const register = (moduleRegistry) => {
     const [areaRules, setAreaRules] = React.useState([]);
     const [roadRules, setRoadRules] = React.useState([]);
     const [collapsedRoadRuleGroups, setCollapsedRoadRuleGroups] = React.useState({});
+    const savedRoadGroupsJson = useValue(roadPickerCollapsedGroups$);
+    // Set once the player toggles a road rule group themselves, so the value
+    // echoed back by the save trigger cannot overwrite the state they changed.
+    const roadGroupsToggledByPlayer = React.useRef(false);
     const roadRulesRef = React.useRef([]);
     const [activeTab, setActiveTab] = React.useState(["areas", "roads"].includes(savedActiveTab) ? savedActiveTab : "surfaces");
     React.useEffect(() => {
@@ -1190,6 +1203,56 @@ const register = (moduleRegistry) => {
         if (lastScrollTop > 0) trigger("replacementsolutions", "setRulesScrollY", String(lastScrollTop));
       };
     }, [open]);
+    // When the picker that opened for a freshly added rule closes, scroll the
+    // rules list to that rule and flash its row so it is easy to spot. A rule
+    // dropped through Cancel has no row and is simply skipped.
+    const pendingScrollRuleId = React.useRef(null);
+    const prevPickerIsOpen = React.useRef(pickerIsOpen);
+    React.useEffect(() => {
+      const wasOpen = prevPickerIsOpen.current;
+      prevPickerIsOpen.current = pickerIsOpen;
+      if (!wasOpen || pickerIsOpen || !open) return;
+      const ruleId = pendingScrollRuleId.current;
+      pendingScrollRuleId.current = null;
+      if (ruleId == null) return;
+      window.requestAnimationFrame(() => {
+        const scrollArea = rulesScrollRef.current;
+        if (!scrollArea) return;
+        const row = scrollArea.querySelector('[data-rule-id="' + ruleId + '"]');
+        if (!row) return;
+        row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        // The rules list re-renders when the applied selection arrives through
+        // the binding, which drops a class added too early; flash a little
+        // later and re-query the row in case it was replaced meanwhile.
+        window.setTimeout(() => {
+          const target = rulesScrollRef.current &&
+            rulesScrollRef.current.querySelector('[data-rule-id="' + ruleId + '"]');
+          if (!target) return;
+          target.classList.add("atrRuleRowFlash");
+          window.setTimeout(() => target.classList.remove("atrRuleRowFlash"), 1600);
+        }, 250);
+      });
+    }, [pickerIsOpen, open]);
+    // Restore collapsed road rule groups from the settings when the dialog
+    // opens, until the player toggles a group in this session.
+    React.useEffect(() => {
+      if (!open || roadGroupsToggledByPlayer.current) return;
+      try {
+        const parsed = JSON.parse(savedRoadGroupsJson || "{}");
+        setCollapsedRoadRuleGroups(parsed && typeof parsed === "object" ? parsed : {});
+      } catch (error) {
+        /* console.error("[ReplacementSolutions] Invalid road rule groups state", error); */
+      }
+    }, [open, savedRoadGroupsJson]);
+    const persistCollapsedRoadGroups = React.useCallback((next) => {
+      roadGroupsToggledByPlayer.current = true;
+      setCollapsedRoadRuleGroups(next);
+      try {
+        trigger("replacementsolutions", "saveRoadPickerCollapsedGroups", JSON.stringify(next));
+      } catch (error) {
+        /* console.error("[ReplacementSolutions] Failed to save road rule groups state", error); */
+      }
+    }, []);
     const catalog = React.useMemo(() => {
       try {
         return JSON.parse(catalogJson || "[]");
@@ -1223,6 +1286,11 @@ const register = (moduleRegistry) => {
       });
       return Array.from(grouped, ([name, entries]) => ({ name, entries }));
     }, [roadRules, roadCatalogById]);
+    const setAllRoadGroupsCollapsed = (collapsed) => {
+      const next = {};
+      roadRuleGroups.forEach((group) => { next[group.name] = collapsed; });
+      persistCollapsedRoadGroups(next);
+    };
     React.useEffect(() => {
       try {
         const loaded = JSON.parse(rulesJson || "[]");
@@ -1408,18 +1476,28 @@ const register = (moduleRegistry) => {
       if (isRoads) persistRoadRules(nextRules);
       else if (isAreas) persistAreaRules(nextRules);
       else persistRules(nextRules);
+      pendingScrollRuleId.current = newRule.id;
       window.requestAnimationFrame(() => {
         const scrollArea = rulesScrollRef.current;
         if (scrollArea) scrollArea.scrollTop = scrollArea.scrollHeight;
       });
+      // A freshly added rule is meaningless without a source: open the matching
+      // picker right away and drop the rule again if the player cancels it.
       if (isRoads) {
-        // A road rule is meaningless without a road type: ask for it right away
-        // and drop the rule again if the player cancels the picker.
         trigger("replacementsolutions", "openRoadPicker", JSON.stringify({
           rowId: newRule.id,
           side: "source",
           kind: "roads",
           selectionMode: "single",
+          selectedIds: [],
+          pendingRuleId: newRule.id,
+        }));
+      } else {
+        trigger("replacementsolutions", "openSurfacePicker", JSON.stringify({
+          rowId: newRule.id,
+          side: "source",
+          kind: isAreas ? "areas" : "surfaces",
+          selectionMode: "multiple",
           selectedIds: [],
           pendingRuleId: newRule.id,
         }));
@@ -1436,10 +1514,10 @@ const register = (moduleRegistry) => {
     }));
     const roadRows = roadRuleGroups.map((group) => {
       const collapsed = !!collapsedRoadRuleGroups[group.name];
-      const toggle = () => setCollapsedRoadRuleGroups((current) => ({
-        ...current,
-        [group.name]: !current[group.name],
-      }));
+      const toggle = () => persistCollapsedRoadGroups({
+        ...collapsedRoadRuleGroups,
+        [group.name]: !collapsed,
+      });
       const header = h("div", {
         className: "atrRuleGroupHeader",
         onClick: toggle,
@@ -1528,7 +1606,8 @@ const register = (moduleRegistry) => {
       : alsoNewBuildingsControl;
     const scopeSelector = h("div", { className: "atrScopeToolbar" + (activeTab !== "surfaces" ? " atrScopeToolbarAreas" : "") },
       activeTab === "surfaces" ? scopeOptionsGroup : null,
-      alsoNewBuildingsTooltip);
+      // "Also new roads" is intentionally hidden on the Roads tab.
+      isRoadsTab ? null : alsoNewBuildingsTooltip);
     const tabs = h("div", { className: "atrMainTabs", role: "tablist", "aria-label": "Replacement category" },
       [["surfaces", "Surfaces"], ["areas", "Areas"], ["roads", "Roads"]].map(([tab, label]) => createButton(label, () => {
         setActiveTab(tab);
@@ -1549,6 +1628,16 @@ const register = (moduleRegistry) => {
       h("div", { className: "atrRulesToolbar" },
         h("div", { className: "atrRulesToolbarLeft" },
           !isRoadsTab && createButton("Replace All", () => trigger("replacementsolutions", replacementTrigger, ""), {
+            variant: "primary",
+            fontSize: scaledFontSize,
+            style: BUTTON_STYLE.standard,
+          }),
+          isRoadsTab && createButton("Expand all", () => setAllRoadGroupsCollapsed(false), {
+            variant: "primary",
+            fontSize: scaledFontSize,
+            style: BUTTON_STYLE.standard,
+          }),
+          isRoadsTab && createButton("Collapse all", () => setAllRoadGroupsCollapsed(true), {
             variant: "primary",
             fontSize: scaledFontSize,
             style: BUTTON_STYLE.standard,

@@ -1370,6 +1370,14 @@ namespace AutomaticTextureReplacer
                                 continue;
                             }
 
+                            // Only real areas belong in the area picker: some
+                            // menu entries (often from mods) resolve to building
+                            // prefabs that are not areas at all.
+                            if (!(prefab is AreaPrefab))
+                            {
+                                continue;
+                            }
+
                             resolvedEntries++;
                             string displayName = GetIndustryMenuDisplayName(prefab);
                             bool excluded = IsExcludedIndustryEntry(prefab.name);
@@ -1427,12 +1435,11 @@ namespace AutomaticTextureReplacer
             // The menu is enumerated through its own UIGroupElement buffer. The
             // category name identifies the specialized-industry section; don't
             // depend on the internal menu prefab's localized/display name.
-            bool isSpecialIndustryCategory =
-                categoryName.IndexOf("special", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                categoryName.IndexOf("industry", StringComparison.OrdinalIgnoreCase) >= 0;
-            return isSpecialIndustryCategory ||
-                   (categoryName.IndexOf("extractor", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    menuName.IndexOf("zone", StringComparison.OrdinalIgnoreCase) >= 0);
+            // Only the Specialized Industry section counts: matching extractor
+            // categories of other (mod) zone menus leaked building prefabs that
+            // are not areas into the picker.
+            return categoryName.IndexOf("special", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                   categoryName.IndexOf("industry", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static string GetMenuDisplayName(PrefabBase prefab)
