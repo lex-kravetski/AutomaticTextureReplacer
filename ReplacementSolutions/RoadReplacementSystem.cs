@@ -209,7 +209,7 @@ namespace AutomaticTextureReplacer
         private const float PedestrianPathScaleAdjustment = 1f / 2f;
         private const float GravelScaleAdjustment = 1f / 2f;
         private const float RoadRutScaleAdjustment = 5f / 3f;
-        private const int RoadTextureBakeVersion = 31;
+        private const int RoadTextureBakeVersion = 34;
 
         private sealed class DiagnosticBuildState
         {
@@ -4512,6 +4512,15 @@ namespace AutomaticTextureReplacer
             IEnumerable<(RoadAtlasRegion Region, string SourceRegionId)> targetRegions,
             Material destinationTemplate)
         {
+            // The pedestrian transition atlas is only 512px wide, so a 1024px
+            // replacement source is minified ~6x into its narrow strips and
+            // looks blurred. Bake this atlas at a higher resolution so the
+            // strips carry more pixels at the same world density: the game
+            // samples by normalized UVs, so a larger canvas with the strips at
+            // the same normalized positions simply holds more detail.
+            int supersample = string.Equals(cacheKeyPrefix, "tiled-transition", StringComparison.Ordinal)
+                ? 4
+                : 1;
             string sourceKey = originalAtlasAsset.id.ToString();
             var replacements = new List<(RoadAtlasRegion Region, string SourceRegionId,
                 TextureAsset Asset, Texture Texture, float SourceUvScale,
@@ -4533,7 +4542,8 @@ namespace AutomaticTextureReplacer
                     if (sourceUvScale <= 0.0001f) sourceUvScale = 1f;
                 }
                 float uvScaleMultiplier = calibrationUvScale / sourceUvScale;
-                replacements.Add((targetRegion.Region, targetRegion.SourceRegionId,
+                replacements.Add((ScaleRoadAtlasRegion(targetRegion.Region, supersample),
+                    targetRegion.SourceRegionId,
                     targetAsset, targetTexture, sourceUvScale, calibrationUvScale,
                     uvScaleMultiplier));
             }
@@ -4568,13 +4578,16 @@ namespace AutomaticTextureReplacer
                 loadedOriginal = originalAtlas != null;
                 if (originalAtlas == null) return null;
 
+                int canvasWidth = originalAtlas.width * supersample;
+                int canvasHeight = originalAtlas.height * supersample;
+
                 RenderTexture previous = RenderTexture.active;
                 RenderTexture targetAtlas = null;
                 RenderTexture maskCompositionTarget = null;
                 Material blitMaterial = null;
                 try
                 {
-                    targetAtlas = RenderTexture.GetTemporary(originalAtlas.width, originalAtlas.height, 0,
+                    targetAtlas = RenderTexture.GetTemporary(canvasWidth, canvasHeight, 0,
                         RenderTextureFormat.ARGB32,
                         layer.IsSrgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
                     targetAtlas.filterMode = originalAtlas.filterMode;
@@ -4595,7 +4608,7 @@ namespace AutomaticTextureReplacer
                             RoadAtlasScaleAdjustment;
                         if (IsPedestrianStreetScaleType(scaleType))
                             coefficient *= PedestrianStreetScaleAdjustment;
-                        float atlasTileScaleMultiplier = coefficient * replacement.UvScaleMultiplier;
+                        float atlasTileScaleMultiplier = coefficient * replacement.UvScaleMultiplier * supersample;
                         Texture target = replacement.Texture;
                         Texture2D loadedTarget = null;
                         bool loadedTargetAsset = false;
@@ -4624,7 +4637,7 @@ namespace AutomaticTextureReplacer
                                     target, replacement.SourceUvScale, replacement.Region.Width,
                                     destinationTemplate);
                                 RoadAtlasTileLayout layout = CalculateRoadAtlasTileLayout(target,
-                                    replacement.Region, originalAtlas.width, originalAtlas.height,
+                                    replacement.Region, canvasWidth, canvasHeight,
                                     atlasTileScaleMultiplier);
                                 float sourceWhRatio = target.width / (float)Mathf.Max(1, target.height);
                                 /* Mod.Log.InfoFormat(
@@ -4658,7 +4671,7 @@ namespace AutomaticTextureReplacer
                     RenderTexture readbackTarget = targetAtlas;
                     if (property == "_MaskMap")
                     {
-                        maskCompositionTarget = RenderTexture.GetTemporary(originalAtlas.width, originalAtlas.height, 0,
+                        maskCompositionTarget = RenderTexture.GetTemporary(canvasWidth, canvasHeight, 0,
                             RenderTextureFormat.ARGB32,
                             layer.IsSrgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
                         if (!SurfaceTextureGpu.ComposeMaskAlphaOnly(originalAtlas, targetAtlas,
@@ -4668,7 +4681,7 @@ namespace AutomaticTextureReplacer
                     }
 
                     RenderTexture.active = readbackTarget;
-                    result = new Texture2D(originalAtlas.width, originalAtlas.height, TextureFormat.RGBA32,
+                    result = new Texture2D(canvasWidth, canvasHeight, TextureFormat.RGBA32,
                         originalAtlas.mipmapCount > 1, !layer.IsSrgb)
                     {
                         name = "RoadAtlas_Rule_" + ruleId + "_" + cacheKeyPrefix + "_" + property,
@@ -4677,7 +4690,7 @@ namespace AutomaticTextureReplacer
                         filterMode = originalAtlas.filterMode,
                         anisoLevel = originalAtlas.anisoLevel,
                     };
-                    result.ReadPixels(new Rect(0, 0, originalAtlas.width, originalAtlas.height), 0, 0, false);
+                    result.ReadPixels(new Rect(0, 0, canvasWidth, canvasHeight), 0, 0, false);
                     result.Apply(updateMipmaps: originalAtlas.mipmapCount > 1, makeNoLongerReadable: false);
                     string variantHash = ShortHash(cache.VariantKey);
                     string atlasInputHash = ShortHash(cacheKey);
@@ -4883,6 +4896,23 @@ namespace AutomaticTextureReplacer
                 Mathf.Max(1f, tileWidth / sourceWhRatio));
         }
 
+        // Returns a copy of the region with all pixel geometry (position, size,
+        // bleed) multiplied by the atlas supersample factor, so a region defined
+        // for the original atlas maps to the same normalized area of a larger
+        // canvas. Regions that are not supersampled (factor <= 1) are returned
+        // unchanged.
+        private static RoadAtlasRegion ScaleRoadAtlasRegion(RoadAtlasRegion region, int factor)
+        {
+            if (region == null || factor <= 1) return region;
+            return new RoadAtlasRegion(region.Id, region.Name,
+                region.X * factor, region.Y * factor, region.Width * factor, region.Height * factor,
+                region.UsesFullTextureHeight, region.ScaleMode,
+                region.BleedLeft * factor, region.BleedRight * factor,
+                region.BleedTop * factor, region.BleedBottom * factor,
+                region.ColorTextureProperty, region.NormalTextureProperty, region.MaskTextureProperty,
+                region.IsStandaloneMaterialRegion);
+        }
+
         private static RoadAtlasTileLayout CalculateRoadAtlasTileLayout(Texture source,
             RoadAtlasRegion region, int atlasWidth, int atlasHeight,
             float tileScaleMultiplier = 1f)
@@ -4934,6 +4964,23 @@ namespace AutomaticTextureReplacer
             int stripWidth = Mathf.Min(4, cropWidth);
             int stripHeight = Mathf.Min(4, cropHeight);
 
+            // When a replacement tile is minified into a narrow atlas strip
+            // (e.g. a 1024px source squeezed into the 43px Median End strip),
+            // sampling the source with a single bilinear tap smears it. Custom
+            // textures are loaded without mipmaps, so build a mipmapped copy
+            // for the draw whenever the source is downsampled significantly.
+            // Game textures already carry mipmaps and are used directly.
+            float sourcePxPerAtlasX = tileWidth > 0.0001f ? cropWidth / tileWidth : 1f;
+            float sourcePxPerAtlasY = tileHeight > 0.0001f ? cropHeight / tileHeight : 1f;
+            Texture sampleTexture = source;
+            Texture2D mipmappedSource = null;
+            if (source.mipmapCount <= 1 &&
+                Mathf.Max(sourcePxPerAtlasX, sourcePxPerAtlasY) > 1.25f)
+            {
+                mipmappedSource = CreateMipmappedAtlasSource(source, isSrgb);
+                if (mipmappedSource != null) sampleTexture = mipmappedSource;
+            }
+
             RenderTexture previous = RenderTexture.active;
             bool previousSrgbWrite = GL.sRGBWrite;
             try
@@ -4943,7 +4990,7 @@ namespace AutomaticTextureReplacer
                 GL.sRGBWrite = isSrgb;
                 GL.PushMatrix();
                 GL.LoadPixelMatrix(0f, atlasWidth, 0f, atlasHeight);
-                material.SetTexture("_MainTex", source);
+                material.SetTexture("_MainTex", sampleTexture);
                 if (!material.SetPass(0))
                 {
                     GL.PopMatrix();
@@ -4994,6 +5041,48 @@ namespace AutomaticTextureReplacer
             {
                 GL.sRGBWrite = previousSrgbWrite;
                 RenderTexture.active = previous;
+                if (mipmappedSource != null) UnityEngine.Object.Destroy(mipmappedSource);
+            }
+        }
+
+        // A trilinear, mipmapped copy of the source so a minified atlas tile is
+        // downsampled once by the GPU from a proper mip chain instead of being
+        // aliased by a single bilinear tap on a mip-less texture.
+        private static Texture2D CreateMipmappedAtlasSource(Texture source, bool isSrgb)
+        {
+            if (source == null || source.width <= 0 || source.height <= 0) return null;
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture temp = null;
+            Texture2D copy = null;
+            try
+            {
+                temp = RenderTexture.GetTemporary(source.width, source.height, 0,
+                    RenderTextureFormat.ARGB32,
+                    isSrgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+                Graphics.Blit(source, temp);
+                RenderTexture.active = temp;
+                copy = new Texture2D(source.width, source.height, TextureFormat.RGBA32,
+                    mipChain: true, linear: !isSrgb)
+                {
+                    name = source.name + " (mips)",
+                    wrapModeU = source.wrapModeU,
+                    wrapModeV = source.wrapModeV,
+                    filterMode = FilterMode.Trilinear,
+                    anisoLevel = Mathf.Max(4, source.anisoLevel),
+                };
+                copy.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0, false);
+                copy.Apply(updateMipmaps: true, makeNoLongerReadable: false);
+                return copy;
+            }
+            catch
+            {
+                if (copy != null) UnityEngine.Object.Destroy(copy);
+                return null;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (temp != null) RenderTexture.ReleaseTemporary(temp);
             }
         }
 
