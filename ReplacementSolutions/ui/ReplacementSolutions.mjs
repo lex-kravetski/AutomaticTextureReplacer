@@ -1257,32 +1257,49 @@ const register = (moduleRegistry) => {
     // binding (a road rule joins the group of its road type), so retry until
     // it shows up, expanding the group first if the player had it collapsed.
     const pendingScrollRuleId = React.useRef(null);
+    const pendingScrollRuleIsRoad = React.useRef(false);
     const prevPickerIsOpen = React.useRef(pickerIsOpen);
     React.useEffect(() => {
       const wasOpen = prevPickerIsOpen.current;
       prevPickerIsOpen.current = pickerIsOpen;
       if (!wasOpen || pickerIsOpen || !open) return;
       const ruleId = pendingScrollRuleId.current;
+      const isRoadRule = pendingScrollRuleIsRoad.current;
       pendingScrollRuleId.current = null;
+      pendingScrollRuleIsRoad.current = false;
       if (ruleId == null) return;
       const timers = [];
+      // A road rule first appears under its placeholder group (its row is at a
+      // provisional spot in the list); only when the picker's selection arrives
+      // through the binding does it join the group of its road type. Wait until
+      // the rule's group stops changing, then scroll to where it really landed.
+      let lastGroupName = null;
       const attempt = (remaining) => {
         const scrollArea = rulesScrollRef.current;
-        const row = scrollArea && scrollArea.querySelector('[data-rule-id="' + ruleId + '"]');
-        if (row) {
-          scrollRowIntoView(scrollArea, row);
-          flashRuleRow(row);
-          return;
-        }
-        if (remaining <= 0) return;
         const group = roadRuleGroupsRef.current.find((entry) =>
           entry.entries.some((item) => String(item.rule.id) === String(ruleId)));
         if (group && collapsedRoadRuleGroupsRef.current[group.name]) {
           persistCollapsedRoadGroups({ ...collapsedRoadRuleGroupsRef.current, [group.name]: false });
         }
+        const row = scrollArea && scrollArea.querySelector('[data-rule-id="' + ruleId + '"]');
+        if (row) {
+          const groupName = group ? group.name : null;
+          // A road rule sits in the placeholder group until the picker's
+          // selection arrives; wait for it to leave. Surface and area rules
+          // never move, and a road rule also stops once its group has been the
+          // same across two checks (in case the type never resolves).
+          const stillPlaceholder = isRoadRule && groupName === "Unselected road type";
+          if ((!stillPlaceholder && (!group || groupName === lastGroupName)) || remaining <= 0) {
+            scrollRowIntoView(scrollArea, row);
+            flashRuleRow(row);
+            return;
+          }
+          lastGroupName = groupName;
+        }
+        if (remaining <= 0) return;
         timers.push(window.setTimeout(() => attempt(remaining - 1), 250));
       };
-      attempt(12);
+      attempt(14);
       return () => timers.forEach((timer) => window.clearTimeout(timer));
     }, [pickerIsOpen, open]);
     // Restore collapsed road rule groups from the settings when the dialog
@@ -1535,6 +1552,7 @@ const register = (moduleRegistry) => {
       else if (isAreas) persistAreaRules(nextRules);
       else persistRules(nextRules);
       pendingScrollRuleId.current = newRule.id;
+      pendingScrollRuleIsRoad.current = isRoads;
       // The row's final position is not known yet: a road rule lands in the
       // group of its road type, which is only picked in the picker that opens
       // below. Scrolling happens once the picker closes and the row exists.
