@@ -1389,6 +1389,7 @@ namespace AutomaticTextureReplacer
                         int keptForCategory = 0;
                         List<string> hiddenForCategory = new List<string>();
                         List<string> keptForCategoryNames = new List<string>();
+                        List<string> signaturesForCategory = new List<string>();
                         foreach (UIGroupElement itemEntry in items)
                         {
                             if (!prefabSystem.TryGetPrefab<PrefabBase>(itemEntry.m_Prefab, out PrefabBase prefab) ||
@@ -1398,6 +1399,25 @@ namespace AutomaticTextureReplacer
                             }
 
                             bufferCount++;
+
+                            // Component signature: dump which of the candidate
+                            // area/zone/building components each buffer item
+                            // carries, so one retest reveals what separates the
+                            // areas the game shows from the extras it hides.
+                            Entity itemEntity = itemEntry.m_Prefab;
+                            if (signaturesForCategory.Count < 40)
+                            {
+                                signaturesForCategory.Add(string.Format("{0} '{1}' [Zone={2} Area={3} Extractor={4} Storage={5} Building={6} Placeholder={7} Placeable={8} Unlock={9}]",
+                                    prefab.GetType().Name, prefab.name,
+                                    entityManager.HasComponent<ZoneData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<AreaData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<ExtractorAreaData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<StorageAreaData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<BuildingData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<PlaceholderBuildingData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<PlaceableObjectData>(itemEntity) ? "Y" : "-",
+                                    entityManager.HasComponent<UnlockRequirement>(itemEntity) ? "Y" : "-"));
+                            }
 
                             // Which tab the game actually shows an item under is
                             // decided by the item's OWN resolved category
@@ -1442,6 +1462,10 @@ namespace AutomaticTextureReplacer
 
                         diagnostics.Add(string.Format("MATCH menu='{0}' category='{1}' localized='{2}' buffer={3} kept={4} hidden={5}",
                             menuName, categoryName, localizedCategory, bufferCount, keptForCategory, hiddenForCategory.Count));
+                        if (signaturesForCategory.Count > 0)
+                        {
+                            diagnostics.Add("      items: " + string.Join(" | ", signaturesForCategory));
+                        }
                         if (keptForCategoryNames.Count > 0)
                         {
                             diagnostics.Add("      kept: " + string.Join(", ", keptForCategoryNames));
