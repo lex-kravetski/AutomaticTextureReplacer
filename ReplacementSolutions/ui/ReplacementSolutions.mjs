@@ -575,7 +575,7 @@ const register = (moduleRegistry) => {
       thumbnails.map((src, index) => h("img", { key: `${index}-${src}`, src, loading: "eager", alt: "" })));
   };
 
-  const RoadRuleRow = React.memo(({ rule, deleteRule, setRuleEnabled, roadCatalogById, surfaceCatalogById, surfaceParameters, openSurfacePicker, scaledFontSize, rowIndex }) => {
+  const RoadRuleRow = React.memo(({ rule, deleteRule, setRuleEnabled, roadCatalogById, surfaceCatalogById, surfaceParameters, openSurfacePicker, scaledFontSize, rowIndex, vanillaRule }) => {
     // const replacementPhase = useValue(roadReplacementPhase$);
     const openRoadPicker = (side) => trigger("replacementsolutions", "openRoadPicker", JSON.stringify({
       rowId: rule.id,
@@ -634,6 +634,12 @@ const register = (moduleRegistry) => {
       h("div", { className: "atrRuleActions" },
         createButton("Replace", () => trigger("replacementsolutions", "replaceRoads", String(rule.id)), {
           variant: "primary", title: "Replace roads", className: "atrReplaceButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
+        }),
+        createButton("Revert", () => trigger("replacementsolutions", "revertRoadRule", String(rule.id)), {
+          variant: "primary", title: "Revert roads changed by this rule", className: "atrRevertRuleButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
+        }),
+        createButton("Vanilla", () => vanillaRule(rule.id), {
+          variant: "primary", title: "Reset this rule's textures to the game defaults", className: "atrVanillaButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
         }),
         createButton("×", () => deleteRule(rule.id), {
           variant: "primary", title: "Delete rule", className: "atrDeleteRuleButton", fontSize: scaledFontSize, style: BUTTON_STYLE.standard,
@@ -1459,6 +1465,13 @@ const register = (moduleRegistry) => {
         persistRules(rulesRef.current.map((item) => String(item.id) === String(id) ? { ...item, enabled } : item));
       }
     }, [persistAreaRules, persistRoadRules, persistRules]);
+    const vanillaRoadRule = React.useCallback((id) => {
+      // Reset the rule's area textures to the game defaults and restore the
+      // roads it had changed, so vanilla textures show again.
+      persistRoadRules(roadRulesRef.current.map((item) =>
+        String(item.id) === String(id) ? { ...item, roadAreaReplacements: {} } : item));
+      trigger("replacementsolutions", "revertRoadRule", String(id));
+    }, [persistRoadRules]);
     const openSurfacePicker = React.useCallback((rule, side, kind, selectionMode = "multiple", areaId = null, areaName = null) => {
       const selectedIds = areaId
         ? [rule.roadAreaReplacements?.[areaId]].filter(Boolean)
@@ -1619,6 +1632,7 @@ const register = (moduleRegistry) => {
           surfaceCatalogById: catalogById,
           surfaceParameters,
           openSurfacePicker,
+          vanillaRule: vanillaRoadRule,
           scaledFontSize: Math.round(13 * fontSize) / 100 + "rem",
         })));
     });

@@ -397,6 +397,7 @@ namespace AutomaticTextureReplacer
             AddBinding(new TriggerBinding<string>("replacementsolutions", "saveRoadPickerCollapsedGroups", SetRoadPickerCollapsedGroups));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "setRulesScrollY", SetRulesScrollY));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "replaceRoads", ReplaceRoads));
+            AddBinding(new TriggerBinding<string>("replacementsolutions", "revertRoadRule", RevertRoadRule));
             AddBinding(new TriggerBinding("replacementsolutions", "revertAllRoads", RevertAllRoads));
             AddBinding(new TriggerBinding<bool>("replacementsolutions", "setAlsoNewRoads", SetAlsoNewRoads));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "setSurfacePickerPosition", SetSurfacePickerPosition));
@@ -894,6 +895,16 @@ namespace AutomaticTextureReplacer
         private void RevertAllRoads()
         {
             RoadReplacementSystem.QueueRevertAll();
+        }
+
+        private void RevertRoadRule(string requestedRuleId)
+        {
+            if (!int.TryParse(requestedRuleId, out int ruleId))
+            {
+                /* Mod.Log.WarnFormat("Road revert button request has an invalid rule id: '{0}'", requestedRuleId); */;
+                return;
+            }
+            RoadReplacementSystem.QueueRevertRule(ruleId);
         }
 
         private void SetAlsoNewRoads(bool value)

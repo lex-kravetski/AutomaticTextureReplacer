@@ -34,6 +34,7 @@ namespace AutomaticTextureReplacer
         private sealed class Request
         {
             public bool RevertAll;
+            public bool RevertRule;
             public bool RemoveRule;
             public string RuleId;
             public string RulesJson;
@@ -419,6 +420,13 @@ namespace AutomaticTextureReplacer
                 s_Requests.Enqueue(new Request { RemoveRule = true, RuleId = ruleId.ToString() });
         }
 
+        public static void QueueRevertRule(int ruleId)
+        {
+            lock (s_RequestLock)
+                s_Requests.Enqueue(new Request { RevertRule = true, RuleId = ruleId.ToString() });
+            /* Mod.Log.InfoFormat("Road Revert Rule request queued: ruleId={0}", ruleId) */;
+        }
+
         internal bool HasPendingNetworkApply => m_NetworkApplyRequested;
 
         private int PrepareTransitionLaneReplacements(HashSet<Entity> sourceRoads, RulePrefabCache cache, ReplacementTiming timing)
@@ -733,6 +741,10 @@ namespace AutomaticTextureReplacer
                 RecordRequestQueueDelay(request);
                 if (request.RevertAll)
                     RevertAll();
+                else if (request.RevertRule)
+                {
+                    if (int.TryParse(request.RuleId, out int revertRuleId)) RevertRule(revertRuleId);
+                }
                 else if (request.RemoveRule)
                 {
                     if (int.TryParse(request.RuleId, out int ruleId)) RetireRuleCache(ruleId);
@@ -5494,6 +5506,33 @@ namespace AutomaticTextureReplacer
                 }
             }
             /* Mod.Log.InfoFormat("Road Revert All completed: roadsRestored={0}; source prefabs resolved by replacement prefab name", restored) */;
+        }
+
+        private void RevertRule(int ruleId)
+        {
+            int restored = 0;
+            Dictionary<string, List<Entity>> originalPrefabsByName = BuildOriginalRoadPrefabNameIndex();
+            using (NativeArray<Entity> roads = m_RoadInstanceQuery.ToEntityArray(Allocator.Temp))
+            {
+                var roadsToRestore = new Dictionary<Entity, Entity>();
+                foreach (Entity road in roads)
+                {
+                    if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road)) continue;
+                    Entity replacementPrefab = EntityManager.GetComponentData<PrefabRef>(road).m_Prefab;
+                    if (!IsReplacementRoadPrefabOfRule(replacementPrefab, ruleId)) continue;
+                    if (TryResolveOriginalRoadPrefab(replacementPrefab, originalPrefabsByName, out Entity originalPrefab))
+                        roadsToRestore.Add(road, originalPrefab);
+                }
+                foreach (KeyValuePair<Entity, Entity> target in roadsToRestore)
+                {
+                    Entity road = target.Key;
+                    Entity originalPrefab = target.Value;
+                    if (!EntityManager.Exists(road) || !EntityManager.HasComponent<PrefabRef>(road)) continue;
+                    if (QueueRoadPrefabReplacement(road, originalPrefab))
+                        restored++;
+                }
+            }
+            /* Mod.Log.InfoFormat("Road Revert Rule completed: ruleId={0}, roadsRestored={1}", ruleId, restored) */;
         }
 
         private Dictionary<string, List<Entity>> BuildOriginalRoadPrefabNameIndex()

@@ -57,6 +57,7 @@
 .atrEditButton{padding:0 10rem!important;border-radius:0!important;line-height:1.2}
 .atrDeleteRuleButton{min-width:30rem!important;margin:0!important;padding:0 5rem!important}
 .atrReplaceButton{padding:0 10rem!important}
+.atrRevertRuleButton,.atrVanillaButton{height:38rem!important;min-height:38rem!important;box-sizing:border-box;align-items:center!important;justify-content:center!important;padding:0 10rem!important}
 .atrRuleCheckbox{width:38rem!important;height:38rem!important;min-width:38rem!important;min-height:38rem!important;flex:0 0 38rem}
 .atrCheckboxSpacer{display:block;width:22rem;flex:0 0 22rem}
 .atrSurfacePlaceholder{color:var(--textColorDim);white-space:nowrap}
