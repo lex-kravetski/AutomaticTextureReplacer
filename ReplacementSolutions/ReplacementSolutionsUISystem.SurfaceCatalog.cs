@@ -1343,7 +1343,6 @@ namespace AutomaticTextureReplacer
             List<Dictionary<string, string>> catalog = new List<Dictionary<string, string>>();
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
             EntityManager entityManager = prefabSystem.World.EntityManager;
-            List<string> diagnostics = new List<string>();
 
             // Original enumeration, restored from before any filtering was
             // added: walk every asset menu, each of its categories, and every
@@ -1385,11 +1384,6 @@ namespace AutomaticTextureReplacer
                         string localizedMenu = GetLocalizedPrefabName(category.m_Menu, "Services.NAME");
 
                         DynamicBuffer<UIGroupElement> items = entityManager.GetBuffer<UIGroupElement>(categoryEntry.m_Prefab, true);
-                        int bufferCount = 0;
-                        int keptForCategory = 0;
-                        List<string> hiddenForCategory = new List<string>();
-                        List<string> keptForCategoryNames = new List<string>();
-                        List<string> signaturesForCategory = new List<string>();
                         foreach (UIGroupElement itemEntry in items)
                         {
                             if (!prefabSystem.TryGetPrefab<PrefabBase>(itemEntry.m_Prefab, out PrefabBase prefab) ||
@@ -1398,39 +1392,7 @@ namespace AutomaticTextureReplacer
                                 continue;
                             }
 
-                            bufferCount++;
-
-                            // Component signature: dump which of the candidate
-                            // area/zone/building components each buffer item
-                            // carries, plus the RAW UIObjectData.m_Group entity
-                            // (the game's IsMatchingAssetCategory compares this
-                            // raw group, not the merged one), so one retest
-                            // reveals what separates the areas the game shows
-                            // from the extras it hides.
                             Entity itemEntity = itemEntry.m_Prefab;
-                            string rawGroup = "<none>";
-                            if (entityManager.HasComponent<UIObjectData>(itemEntity))
-                            {
-                                UIObjectData itemObjectData = entityManager.GetComponentData<UIObjectData>(itemEntity);
-                                if (itemObjectData.m_Group != Entity.Null &&
-                                    entityManager.HasComponent<PrefabData>(itemObjectData.m_Group))
-                                {
-                                    rawGroup = prefabSystem.GetPrefab<PrefabBase>(itemObjectData.m_Group).name ?? string.Empty;
-                                }
-                            }
-                            if (signaturesForCategory.Count < 40)
-                            {
-                                signaturesForCategory.Add(string.Format("{0} '{1}' [rawGroup={2} Zone={3} Area={4} Extractor={5} Storage={6} Building={7} Placeholder={8} Placeable={9} Unlock={10}]",
-                                    prefab.GetType().Name, prefab.name, rawGroup,
-                                    entityManager.HasComponent<ZoneData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<AreaData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<ExtractorAreaData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<StorageAreaData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<BuildingData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<PlaceholderBuildingData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<PlaceableObjectData>(itemEntity) ? "Y" : "-",
-                                    entityManager.HasComponent<UnlockRequirement>(itemEntity) ? "Y" : "-"));
-                            }
 
                             // Which tab the game actually shows an item under is
                             // decided by the item's OWN resolved category
@@ -1473,48 +1435,14 @@ namespace AutomaticTextureReplacer
 
                             if (!visible)
                             {
-                                if (hiddenForCategory.Count < 40)
-                                {
-                                    string groupName = hasUiObject ? (uiObject.m_Group.name ?? string.Empty) : "<none>";
-                                    string resolvedName = resolved != null ? (resolved.name ?? string.Empty) : "<unresolved>";
-                                    string menuOfResolved = resolved?.m_Menu != null ? (resolved.m_Menu.name ?? string.Empty) : "<no menu>";
-                                    hiddenForCategory.Add(string.Format("{0} '{1}' [zoneMenuEligible={2} group={3} resolved={4} menu={5}]",
-                                        prefab.GetType().Name, prefab.name, zoneMenuEligible ? "Y" : "-", groupName, resolvedName, menuOfResolved));
-                                }
                                 continue;
                             }
 
-                            if (AddAreaCatalogEntry(catalog, seen, prefab, localizedCategory, localizedMenu))
-                            {
-                                keptForCategory++;
-                                if (keptForCategoryNames.Count < 40)
-                                {
-                                    string resolvedName = resolved != null ? (resolved.name ?? string.Empty) : "<unresolved>";
-                                    keptForCategoryNames.Add(string.Format("{0} '{1}' [resolved={2}]", prefab.GetType().Name, prefab.name, resolvedName));
-                                }
-                            }
-                        }
-
-                        diagnostics.Add(string.Format("MATCH menu='{0}' category='{1}' localized='{2}' buffer={3} kept={4} hidden={5}",
-                            menuName, categoryName, localizedCategory, bufferCount, keptForCategory, hiddenForCategory.Count));
-                        if (signaturesForCategory.Count > 0)
-                        {
-                            diagnostics.Add("      items: " + string.Join(" | ", signaturesForCategory));
-                        }
-                        if (keptForCategoryNames.Count > 0)
-                        {
-                            diagnostics.Add("      kept: " + string.Join(", ", keptForCategoryNames));
-                        }
-                        if (hiddenForCategory.Count > 0)
-                        {
-                            diagnostics.Add("      hidden: " + string.Join(", ", hiddenForCategory));
+                            AddAreaCatalogEntry(catalog, seen, prefab, localizedCategory, localizedMenu);
                         }
                     }
                 }
             }
-
-            Mod.Log.InfoFormat("Area catalog: {0} areas total:\n{1}",
-                catalog.Count, string.Join("\n", diagnostics));
 
             m_AreaCatalogIndustryCount = catalog.Count;
             m_AreaCatalogBuildTask = Task.Run(() => JSON.Dump(catalog));
