@@ -325,16 +325,35 @@ const register = (moduleRegistry) => {
       Object.prototype.hasOwnProperty.call(parameters.edgeNoiseScales || {}, surfaceId) ||
       Object.prototype.hasOwnProperty.call(parameters.baseColors || {}, surfaceId);
   };
+  // COUI's Scrollable keeps the root element (the one we get a ref to) at
+  // overflow:hidden and scrolls an inner "content" child instead, so writing
+  // scrollTop on the root does nothing. Find that inner scroller; fall back to
+  // the root if COUI's markup ever changes.
+  const findScrollContainer = (scrollArea) => {
+    if (!scrollArea) return null;
+    const candidates = scrollArea.querySelectorAll("[class*='content']");
+    for (const candidate of candidates) {
+      const style = window.getComputedStyle(candidate);
+      const overflowY = style.overflowY;
+      if ((overflowY === "auto" || overflowY === "scroll") && candidate.scrollHeight > candidate.clientHeight + 1) {
+        return candidate;
+      }
+    }
+    return scrollArea;
+  };
   // COUI's scrollable does not expose scrollIntoView on the rows it renders,
-  // so the offset is computed by hand from the two client rectangles.
+  // so the offset is computed by hand from the two client rectangles, applied
+  // to the inner scroller rather than to the overflow:hidden root.
   const scrollRowIntoView = (scrollArea, row) => {
+    const container = findScrollContainer(scrollArea);
+    if (!container || !row) return;
     const areaRect = scrollArea.getBoundingClientRect();
     const rowRect = row.getBoundingClientRect();
     const margin = 12;
     let delta = 0;
     if (rowRect.top < areaRect.top + margin) delta = rowRect.top - areaRect.top - margin;
     else if (rowRect.bottom > areaRect.bottom - margin) delta = rowRect.bottom - areaRect.bottom + margin;
-    if (delta !== 0) scrollArea.scrollTop += delta;
+    if (delta !== 0) container.scrollTop += delta;
   };
   const flashRuleRow = (row) => {
     row.classList.remove("atrRuleRowFlash");
@@ -1204,24 +1223,29 @@ const register = (moduleRegistry) => {
       if (!open) return undefined;
       const scrollArea = rulesScrollRef.current;
       if (!scrollArea) return undefined;
-      const applyRestore = () => {
-        const target = Math.max(0, savedRulesScrollYRef.current || 0);
-        if (target > 0 && rulesScrollRef.current) rulesScrollRef.current.scrollTop = target;
-      };
-      const restoreFrame = window.requestAnimationFrame(applyRestore);
-      const restoreTimer = window.setTimeout(applyRestore, 250);
+      // COUI renders the real scroller as an inner child, so resolve it lazily
+      // for writing; scroll events do not bubble, so listen in capture phase on
+      // the root to catch them from whichever inner element actually scrolls.
       let saveTimer = 0;
       let lastScrollTop = Math.max(0, savedRulesScrollYRef.current || 0);
       const saveScroll = () => {
-        lastScrollTop = Math.max(0, Math.round(scrollArea.scrollTop || 0));
+        const source = findScrollContainer(scrollArea);
+        lastScrollTop = Math.max(0, Math.round((source && source.scrollTop) || 0));
         if (saveTimer) window.clearTimeout(saveTimer);
         saveTimer = window.setTimeout(() => trigger("replacementsolutions", "setRulesScrollY", String(lastScrollTop)), 400);
       };
-      scrollArea.addEventListener("scroll", saveScroll);
+      const applyRestore = () => {
+        const container = findScrollContainer(scrollArea);
+        const target = Math.max(0, savedRulesScrollYRef.current || 0);
+        if (target > 0 && container) container.scrollTop = target;
+      };
+      const restoreFrame = window.requestAnimationFrame(applyRestore);
+      const restoreTimer = window.setTimeout(applyRestore, 250);
+      scrollArea.addEventListener("scroll", saveScroll, true);
       return () => {
         window.cancelAnimationFrame(restoreFrame);
         window.clearTimeout(restoreTimer);
-        scrollArea.removeEventListener("scroll", saveScroll);
+        scrollArea.removeEventListener("scroll", saveScroll, true);
         if (saveTimer) window.clearTimeout(saveTimer);
         if (lastScrollTop > 0) trigger("replacementsolutions", "setRulesScrollY", String(lastScrollTop));
       };
