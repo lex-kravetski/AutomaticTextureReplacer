@@ -1447,7 +1447,29 @@ namespace AutomaticTextureReplacer
                             UIAssetCategoryPrefab resolved = hasUiObject
                                 ? UIAssetCategoryMerge.Resolve(uiObject.m_Group) as UIAssetCategoryPrefab
                                 : null;
-                            bool visible = resolved != null && resolved == category;
+
+                            // The game's zone menu (the "Specialized Industry"
+                            // tab) is populated by m_UnlockableZoneQuery
+                            // (Game.decompiled.cs ~241089): an item appears
+                            // there only when it carries [ZoneData +
+                            // UnlockRequirement] OR [PlaceholderBuildingData +
+                            // PlaceableObjectData + UnlockRequirement]. The
+                            // offshore rigs and hub-storage facilities this
+                            // category's buffer also lists are plain buildings
+                            // (BuildingData only, no PlaceholderBuildingData)
+                            // — the game shows them in the Buildings menu, not
+                            // here. The per-item signature dump confirmed
+                            // PlaceholderBuildingData is the ONLY field that
+                            // separates the 12 area placeholders from the 8
+                            // extras (rawGroup/Zone/Area/Extractor/Storage/
+                            // Building/Placeable/Unlock are identical).
+                            bool zoneMenuEligible =
+                                (entityManager.HasComponent<ZoneData>(itemEntity) &&
+                                 entityManager.HasComponent<UnlockRequirement>(itemEntity)) ||
+                                (entityManager.HasComponent<PlaceholderBuildingData>(itemEntity) &&
+                                 entityManager.HasComponent<PlaceableObjectData>(itemEntity) &&
+                                 entityManager.HasComponent<UnlockRequirement>(itemEntity));
+                            bool visible = zoneMenuEligible && resolved != null && resolved == category;
 
                             if (!visible)
                             {
@@ -1456,8 +1478,8 @@ namespace AutomaticTextureReplacer
                                     string groupName = hasUiObject ? (uiObject.m_Group.name ?? string.Empty) : "<none>";
                                     string resolvedName = resolved != null ? (resolved.name ?? string.Empty) : "<unresolved>";
                                     string menuOfResolved = resolved?.m_Menu != null ? (resolved.m_Menu.name ?? string.Empty) : "<no menu>";
-                                    hiddenForCategory.Add(string.Format("{0} '{1}' [group={2} resolved={3} menu={4}]",
-                                        prefab.GetType().Name, prefab.name, groupName, resolvedName, menuOfResolved));
+                                    hiddenForCategory.Add(string.Format("{0} '{1}' [zoneMenuEligible={2} group={3} resolved={4} menu={5}]",
+                                        prefab.GetType().Name, prefab.name, zoneMenuEligible ? "Y" : "-", groupName, resolvedName, menuOfResolved));
                                 }
                                 continue;
                             }
