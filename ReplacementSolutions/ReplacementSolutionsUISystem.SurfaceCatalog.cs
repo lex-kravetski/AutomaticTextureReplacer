@@ -1402,13 +1402,26 @@ namespace AutomaticTextureReplacer
 
                             // Component signature: dump which of the candidate
                             // area/zone/building components each buffer item
-                            // carries, so one retest reveals what separates the
-                            // areas the game shows from the extras it hides.
+                            // carries, plus the RAW UIObjectData.m_Group entity
+                            // (the game's IsMatchingAssetCategory compares this
+                            // raw group, not the merged one), so one retest
+                            // reveals what separates the areas the game shows
+                            // from the extras it hides.
                             Entity itemEntity = itemEntry.m_Prefab;
+                            string rawGroup = "<none>";
+                            if (entityManager.HasComponent<UIObjectData>(itemEntity))
+                            {
+                                UIObjectData itemObjectData = entityManager.GetComponentData<UIObjectData>(itemEntity);
+                                if (itemObjectData.m_Group != Entity.Null &&
+                                    entityManager.HasComponent<PrefabData>(itemObjectData.m_Group))
+                                {
+                                    rawGroup = prefabSystem.GetPrefab<PrefabBase>(itemObjectData.m_Group).name ?? string.Empty;
+                                }
+                            }
                             if (signaturesForCategory.Count < 40)
                             {
-                                signaturesForCategory.Add(string.Format("{0} '{1}' [Zone={2} Area={3} Extractor={4} Storage={5} Building={6} Placeholder={7} Placeable={8} Unlock={9}]",
-                                    prefab.GetType().Name, prefab.name,
+                                signaturesForCategory.Add(string.Format("{0} '{1}' [rawGroup={2} Zone={3} Area={4} Extractor={5} Storage={6} Building={7} Placeholder={8} Placeable={9} Unlock={10}]",
+                                    prefab.GetType().Name, prefab.name, rawGroup,
                                     entityManager.HasComponent<ZoneData>(itemEntity) ? "Y" : "-",
                                     entityManager.HasComponent<AreaData>(itemEntity) ? "Y" : "-",
                                     entityManager.HasComponent<ExtractorAreaData>(itemEntity) ? "Y" : "-",
