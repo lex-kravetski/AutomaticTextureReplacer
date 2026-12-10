@@ -1388,6 +1388,7 @@ namespace AutomaticTextureReplacer
                         int bufferCount = 0;
                         int keptForCategory = 0;
                         List<string> hiddenForCategory = new List<string>();
+                        List<string> keptForCategoryNames = new List<string>();
                         foreach (UIGroupElement itemEntry in items)
                         {
                             if (!prefabSystem.TryGetPrefab<PrefabBase>(itemEntry.m_Prefab, out PrefabBase prefab) ||
@@ -1398,22 +1399,22 @@ namespace AutomaticTextureReplacer
 
                             bufferCount++;
 
-                            // The hide flag: the same mechanism the mod uses to
-                            // keep its replacement road prefabs out of the menu
-                            // (ClonePrefabWithoutUiObject / Remove<UIObject>).
-                            // A prefab the game actually shows still carries a
-                            // UIObject whose group resolves (through
-                            // UIAssetCategoryMerge) to a category that belongs
-                            // to a menu; hidden variants do not. This is also
-                            // the game's own test for which tab an area appears
-                            // in (Game.decompiled.cs ~808527).
+                            // Which tab the game actually shows an item under is
+                            // decided by the item's OWN resolved category
+                            // (UIAssetCategoryMerge.Resolve(uiObject.m_Group)),
+                            // not by the category whose buffer happens to list
+                            // it (Game.decompiled.cs ~808527). So an item that
+                            // is listed here but whose UIObject resolves to a
+                            // different category belongs to that other tab and
+                            // must not appear under this one. Keep only items
+                            // whose resolved category is exactly this category.
                             bool hasUiObject = prefab.TryGet<UIObject>(out UIObject uiObject) &&
                                                uiObject != null &&
                                                uiObject.m_Group != null;
                             UIAssetCategoryPrefab resolved = hasUiObject
                                 ? UIAssetCategoryMerge.Resolve(uiObject.m_Group) as UIAssetCategoryPrefab
                                 : null;
-                            bool visible = resolved != null && resolved.m_Menu != null;
+                            bool visible = resolved != null && resolved == category;
 
                             if (!visible)
                             {
@@ -1431,11 +1432,20 @@ namespace AutomaticTextureReplacer
                             if (AddAreaCatalogEntry(catalog, seen, prefab, localizedCategory, localizedMenu))
                             {
                                 keptForCategory++;
+                                if (keptForCategoryNames.Count < 40)
+                                {
+                                    string resolvedName = resolved != null ? (resolved.name ?? string.Empty) : "<unresolved>";
+                                    keptForCategoryNames.Add(string.Format("{0} '{1}' [resolved={2}]", prefab.GetType().Name, prefab.name, resolvedName));
+                                }
                             }
                         }
 
                         diagnostics.Add(string.Format("MATCH menu='{0}' category='{1}' localized='{2}' buffer={3} kept={4} hidden={5}",
                             menuName, categoryName, localizedCategory, bufferCount, keptForCategory, hiddenForCategory.Count));
+                        if (keptForCategoryNames.Count > 0)
+                        {
+                            diagnostics.Add("      kept: " + string.Join(", ", keptForCategoryNames));
+                        }
                         if (hiddenForCategory.Count > 0)
                         {
                             diagnostics.Add("      hidden: " + string.Join(", ", hiddenForCategory));
