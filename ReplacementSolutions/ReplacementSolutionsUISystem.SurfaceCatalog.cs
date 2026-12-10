@@ -1345,6 +1345,13 @@ namespace AutomaticTextureReplacer
             EntityManager entityManager = prefabSystem.World.EntityManager;
             List<string> diagnostics = new List<string>();
 
+            // Original enumeration, restored from before any filtering was
+            // added: walk every asset menu, each of its categories, and every
+            // item the category lists - exactly how the area dialog was first
+            // populated. No type filter (is AreaPrefab) and no component
+            // filter (ExtractorAreaData/StorageAreaData) is applied to the
+            // items; those were later, wrong additions. The only extra test is
+            // the menu-visibility flag below.
             using (EntityQuery query = entityManager.CreateEntityQuery(
                        ComponentType.ReadOnly<PrefabData>(),
                        ComponentType.ReadOnly<UIAssetMenuData>(),
@@ -1370,144 +1377,71 @@ namespace AutomaticTextureReplacer
                         string menuName = menu.name ?? string.Empty;
                         string categoryName = category.name ?? string.Empty;
                         string localizedCategory = GetLocalizedPrefabName(category, "SubServices.NAME");
-                        bool matched = IsSpecializedIndustryCategory(menuName, categoryName, localizedCategory);
+                        if (!IsSpecializedIndustryCategory(menuName, categoryName, localizedCategory))
+                        {
+                            continue;
+                        }
 
                         string localizedMenu = GetLocalizedPrefabName(category.m_Menu, "Services.NAME");
 
                         DynamicBuffer<UIGroupElement> items = entityManager.GetBuffer<UIGroupElement>(categoryEntry.m_Prefab, true);
-                        int categoryAreaCount = 0;
-                        List<string> matchedItemTypes = matched ? new List<string>() : null;
+                        int bufferCount = 0;
+                        int keptForCategory = 0;
+                        List<string> hiddenForCategory = new List<string>();
                         foreach (UIGroupElement itemEntry in items)
                         {
                             if (!prefabSystem.TryGetPrefab<PrefabBase>(itemEntry.m_Prefab, out PrefabBase prefab) ||
                                 prefab == null)
                             {
-                                if (matched && matchedItemTypes.Count < 20)
+                                continue;
+                            }
+
+                            bufferCount++;
+
+                            // The hide flag: the same mechanism the mod uses to
+                            // keep its replacement road prefabs out of the menu
+                            // (ClonePrefabWithoutUiObject / Remove<UIObject>).
+                            // A prefab the game actually shows still carries a
+                            // UIObject whose group resolves (through
+                            // UIAssetCategoryMerge) to a category that belongs
+                            // to a menu; hidden variants do not. This is also
+                            // the game's own test for which tab an area appears
+                            // in (Game.decompiled.cs ~808527).
+                            bool hasUiObject = prefab.TryGet<UIObject>(out UIObject uiObject) &&
+                                               uiObject != null &&
+                                               uiObject.m_Group != null;
+                            UIAssetCategoryPrefab resolved = hasUiObject
+                                ? UIAssetCategoryMerge.Resolve(uiObject.m_Group) as UIAssetCategoryPrefab
+                                : null;
+                            bool visible = resolved != null && resolved.m_Menu != null;
+
+                            if (!visible)
+                            {
+                                if (hiddenForCategory.Count < 40)
                                 {
-                                    matchedItemTypes.Add("UNRESOLVED entity=" + itemEntry.m_Prefab);
+                                    string groupName = hasUiObject ? (uiObject.m_Group.name ?? string.Empty) : "<none>";
+                                    string resolvedName = resolved != null ? (resolved.name ?? string.Empty) : "<unresolved>";
+                                    string menuOfResolved = resolved?.m_Menu != null ? (resolved.m_Menu.name ?? string.Empty) : "<no menu>";
+                                    hiddenForCategory.Add(string.Format("{0} '{1}' [group={2} resolved={3} menu={4}]",
+                                        prefab.GetType().Name, prefab.name, groupName, resolvedName, menuOfResolved));
                                 }
                                 continue;
                             }
 
-                            if (matched && matchedItemTypes.Count < 20)
+                            if (AddAreaCatalogEntry(catalog, seen, prefab, localizedCategory, localizedMenu))
                             {
-                                matchedItemTypes.Add(prefab.GetType().Name + " '" + prefab.name + "'");
+                                keptForCategory++;
                             }
-
-                            if (!(prefab is AreaPrefab))
-                            {
-                                continue;
-                            }
-
-                            categoryAreaCount++;
                         }
 
-                        diagnostics.Add(string.Format("{0} menu='{1}' category='{2}' localized='{3}' areas={4}",
-                            matched ? "MATCH" : "-----", menuName, categoryName, localizedCategory, categoryAreaCount));
-                        if (matched && matchedItemTypes.Count > 0)
+                        diagnostics.Add(string.Format("MATCH menu='{0}' category='{1}' localized='{2}' buffer={3} kept={4} hidden={5}",
+                            menuName, categoryName, localizedCategory, bufferCount, keptForCategory, hiddenForCategory.Count));
+                        if (hiddenForCategory.Count > 0)
                         {
-                            diagnostics.Add("      buffer items: " + string.Join(", ", matchedItemTypes));
+                            diagnostics.Add("      hidden: " + string.Join(", ", hiddenForCategory));
                         }
                     }
                 }
-            }
-
-            // Pass 2: enumerate the areas the way the mod itself identifies
-            // industry targets - any prefab carrying ExtractorAreaData or
-            // StorageAreaData (the original, name-independent selector). The
-            // menu/category buffers cannot be used to scope this: the
-            // specialized-industry tab buffer holds placeholder
-            // BuildingPrefabs, not the extractor lots, so menu membership
-            // cannot separate the real areas from the extra ones. Instead,
-            // apply the very flag the mod uses to hide its replacement road
-            // prefabs from the menu (ClonePrefabWithoutUiObject /
-            // Remove<UIObject>): an area is listed only while it still has a
-            // UIObject bound to a category that belongs to a menu - i.e. only
-            // while the game actually shows it. Hidden variants (no UIObject,
-            // or a group that resolves to no menu) are dropped. This mirrors
-            // the game's own tab resolution:
-            //   areaPrefab.TryGet<UIObject>() &&
-            //   UIAssetCategoryMerge.Resolve(m_Group) is UIAssetCategoryPrefab u &&
-            //   u.m_Menu != null
-            int candidateCount = 0;
-            int keptCount = 0;
-            int hiddenCount = 0;
-            List<string> keptNames = new List<string>();
-            List<string> hiddenNames = new List<string>();
-            using (EntityQuery areaQuery = entityManager.CreateEntityQuery(
-                       ComponentType.ReadOnly<PrefabData>()))
-            using (NativeArray<Entity> areaEntities = areaQuery.ToEntityArray(Allocator.Temp))
-            {
-                foreach (Entity entity in areaEntities)
-                {
-                    if (!prefabSystem.TryGetPrefab<PrefabBase>(entity, out PrefabBase prefab) ||
-                        prefab == null ||
-                        !(prefab is AreaPrefab) ||
-                        prefab is SurfacePrefab)
-                    {
-                        continue;
-                    }
-
-                    // The original selector: extractor or storage area data.
-                    if (!(prefabSystem.HasComponent<ExtractorAreaData>(prefab) ||
-                          prefabSystem.HasComponent<StorageAreaData>(prefab)))
-                    {
-                        continue;
-                    }
-
-                    candidateCount++;
-
-                    // The hide flag: a prefab the menu shows still carries a
-                    // UIObject whose group resolves to a category with a menu.
-                    // The mod strips this component (Remove<UIObject>) to hide
-                    // its own prefabs, and the game uses the same presence
-                    // test to decide which tab an area appears in.
-                    bool hasUiObject = prefab.TryGet<UIObject>(out UIObject uiObject) &&
-                                       uiObject != null &&
-                                       uiObject.m_Group != null;
-                    UIAssetCategoryPrefab category = hasUiObject
-                        ? UIAssetCategoryMerge.Resolve(uiObject.m_Group) as UIAssetCategoryPrefab
-                        : null;
-                    bool visible = category != null && category.m_Menu != null;
-
-                    if (!visible)
-                    {
-                        hiddenCount++;
-                        if (hiddenNames.Count < 40)
-                        {
-                            string rawGroupName = hasUiObject ? (uiObject.m_Group.name ?? string.Empty) : "<none>";
-                            string unresolvedCategory = category != null ? (category.name ?? string.Empty) : "<unresolved>";
-                            string noMenu = category?.m_Menu != null ? (category.m_Menu.name ?? string.Empty) : "<no menu>";
-                            hiddenNames.Add(string.Format("{0} '{1}' [group={2} category={3} menu={4}]",
-                                prefab.GetType().Name, prefab.name, rawGroupName, unresolvedCategory, noMenu));
-                        }
-                        continue;
-                    }
-
-                    string localizedCategory = GetLocalizedPrefabName(category, "SubServices.NAME");
-                    string localizedMenu = GetLocalizedPrefabName(category.m_Menu, "Services.NAME");
-                    if (AddAreaCatalogEntry(catalog, seen, prefab, localizedCategory, localizedMenu))
-                    {
-                        keptCount++;
-                        if (keptNames.Count < 60)
-                        {
-                            keptNames.Add(string.Format("{0} '{1}' [{2} / {3}]",
-                                prefab.GetType().Name, prefab.name,
-                                category.m_Menu.name ?? string.Empty, category.name ?? string.Empty));
-                        }
-                    }
-                }
-            }
-
-            diagnostics.Add(string.Format("Industry areas (ExtractorAreaData/StorageAreaData): {0} candidates, kept {1} menu-visible, dropped {2} hidden",
-                candidateCount, keptCount, hiddenCount));
-            if (keptNames.Count > 0)
-            {
-                diagnostics.Add("      kept: " + string.Join(", ", keptNames));
-            }
-            if (hiddenNames.Count > 0)
-            {
-                diagnostics.Add("      hidden (no menu UIObject): " + string.Join(", ", hiddenNames));
             }
 
             Mod.Log.InfoFormat("Area catalog: {0} areas total:\n{1}",
