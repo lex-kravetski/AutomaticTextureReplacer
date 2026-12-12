@@ -14,7 +14,8 @@ public static class FountainVfxBundleBuilder
 {
     private const string AssetPath = "Assets/Effects/FountainWaterJet.vfx";
     private const string DropletTexturePath = "Assets/Effects/WaterDroplet.png";
-    private const string RippleTexturePath = "Assets/Effects/FountainRipple.png";
+    private const string FoamTexturePath = "Assets/Effects/FountainFoam.png";
+    private const string FoamNormalTexturePath = "Assets/Effects/FountainFoamNormal.png";
     private const string PipelineAssetPath = "Assets/Settings/FountainAuthoringHDRP.asset";
     private const string BundleName = "fountainwaterjet";
     private const string DefaultParticleTextureGuid = "276d9e395ae18fe40a9b4988549f2349";
@@ -48,7 +49,7 @@ public static class FountainVfxBundleBuilder
     {
         EnsureHdrpPipeline();
         EnsureDropletTexture();
-        EnsureRippleTexture();
+        EnsureFoamTextures();
 
         if (!File.Exists(AssetPath))
         {
@@ -195,37 +196,23 @@ public static class FountainVfxBundleBuilder
         return new Color(waveColor.r, waveColor.g, waveColor.b, ringAlpha);
     }
 
-    private static void EnsureRippleTexture()
+    private static void EnsureFoamTextures()
     {
-        Directory.CreateDirectory("Assets/Effects");
-        const int size = 256;
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, false)
-        {
-            name = "FountainRipple",
-            wrapMode = TextureWrapMode.Clamp,
-            filterMode = FilterMode.Bilinear,
-        };
-        var pixels = new Color[size * size];
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float u = ((x + 0.5f) * 2f / size) - 1f;
-                float v = ((y + 0.5f) * 2f / size) - 1f;
-                pixels[y * size + x] = CreateRipplePixel(u, v);
-            }
-        }
-        texture.SetPixels(pixels);
-        texture.Apply();
-        File.WriteAllBytes(RippleTexturePath, texture.EncodeToPNG());
-        UnityEngine.Object.DestroyImmediate(texture);
+        ConfigureFoamTexture(FoamTexturePath, TextureImporterType.Default, true);
+        ConfigureFoamTexture(FoamNormalTexturePath, TextureImporterType.NormalMap, false);
+    }
 
-        AssetDatabase.ImportAsset(RippleTexturePath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-        var importer = AssetImporter.GetAtPath(RippleTexturePath) as TextureImporter;
+    private static void ConfigureFoamTexture(string assetPath, TextureImporterType textureType, bool alphaIsTransparency)
+    {
+        if (!File.Exists(assetPath))
+            throw new FileNotFoundException("A required fountain foam texture is missing.", assetPath);
+
+        AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+        var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
         if (importer == null)
-            throw new InvalidOperationException("Unity did not import the fountain ripple texture.");
-        importer.textureType = TextureImporterType.Default;
-        importer.alphaIsTransparency = true;
+            throw new InvalidOperationException("Unity did not import fountain foam texture '" + assetPath + "'.");
+        importer.textureType = textureType;
+        importer.alphaIsTransparency = alphaIsTransparency;
         importer.mipmapEnabled = false;
         importer.filterMode = FilterMode.Bilinear;
         importer.wrapMode = TextureWrapMode.Clamp;
@@ -430,6 +417,9 @@ public static class FountainVfxBundleBuilder
             new Vector3(-7.5f, 0f, 0f), new Vector3(7.5f, 0f, 0f));
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "lifetime", 2,
             new Vector3(8f, 0f, 0f), new Vector3(10f, 0f, 0f));
+        // Keep the maximum lateral launch speed near the previous 0.6 units:
+        // 17.15 * sin(2 degrees) ~= 0.60.
+        ConfigurePerParticleConeVelocity(graph, initialize, "fountain-jet", 2f, 9.8f, 17.15f);
 
         foreach (object context in GetChildren(graph).Cast<object>())
         {
@@ -700,16 +690,18 @@ public static class FountainVfxBundleBuilder
         object[] eventBlocks = EnsureGpuEventOnDieBlocks(update, blockBaseType, 2);
         object[] bubble = EnsureParticleSystem(graph, contexts, initialize, update, output, "bubble", "ripple");
         object[] spray = EnsureParticleSystem(graph, contexts, initialize, update, output, "spray", null);
-        object ringOutput = contexts.FirstOrDefault(child => GetContextLabel(child) == "fountain-impact-ring-output");
-        if (ringOutput == null)
+        object foamOutput = contexts.FirstOrDefault(child => GetContextLabel(child) == "fountain-impact-foam-output" ||
+            GetContextLabel(child) == "fountain-impact-ring-output");
+        if (foamOutput == null)
         {
             object[] ring = EnsureParticleSystem(graph, contexts, initialize, update, output, "ring", null);
             ring[1].GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(ring[1], null);
             ring[0].GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(ring[0], null);
             RemoveGraphChild(graph, ring[1]);
             RemoveGraphChild(graph, ring[0]);
-            ringOutput = ring[2];
+            foamOutput = ring[2];
         }
+        foamOutput = EnsureUnlitFoamOutput(graph, bubble[1], foamOutput);
         object rippleEvent = FindOrCreateGpuEventContext(graph, contexts,
             "fountain-impact-ripple-event", "fountain-impact-bubble-event", "fountain-impact-surface-event");
         object sprayEvent = FindOrCreateGpuEventContext(graph, contexts, "fountain-impact-spray-event");
@@ -729,9 +721,9 @@ public static class FountainVfxBundleBuilder
         EditorUtility.SetDirty((UnityEngine.Object)rippleEvent);
         EditorUtility.SetDirty((UnityEngine.Object)sprayEvent);
 
-        ConfigureBubbleAndRingSystem(bubble, ringOutput, blockBaseType);
+        ConfigureImpactFoamSystem(bubble, foamOutput, blockBaseType);
         ConfigureImpactSystem(spray, blockBaseType, "spray", 0f);
-        ConfigurePerParticleSplashVelocity(graph, spray[0], blockBaseType);
+        ConfigurePerParticleConeVelocity(graph, spray[0], "fountain-spray", 45f, 1.75f, 3.5f);
         MethodInfo addSprayBlock = spray[0].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
         EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "size", 2,
             new Vector3(0.068f, 0f, 0f), new Vector3(0.108f, 0f, 0f));
@@ -805,7 +797,9 @@ public static class FountainVfxBundleBuilder
             RemoveGraphChild(updateContext, extra);
         }
 
-        uint[] counts = { 12u, 12u };
+        // A single foam patch per impact keeps the configured 0.1 particle
+        // opacity from stacking twelve identical-position instances.
+        uint[] counts = { 1u, 12u };
         for (int i = 0; i < requiredCount; i++)
         {
             object countSlot = GetInputSlots(blocks[i]).Cast<object>().FirstOrDefault(slot =>
@@ -933,37 +927,107 @@ public static class FountainVfxBundleBuilder
         ConfigureParticleCapacity(init, capacity);
     }
 
-    private static void ConfigureBubbleAndRingSystem(object[] bubble, object ringOutput, Type blockBaseType)
+    private static void ConfigureImpactFoamSystem(object[] foam, object foamOutput, Type blockBaseType)
     {
-        object init = bubble[0];
-        object update = bubble[1];
-        object bubbleOutput = bubble[2];
+        object init = foam[0];
+        object update = foam[1];
         AddSetAttribute(init, blockBaseType, "position", 0, null, source: true);
-        AddSetAttribute(init, blockBaseType, "position", 1, new Vector3(0f, 0.05f, 0f));
+        // The jet death event is emitted slightly below the measured water
+        // surface. Keep impact foam clearly above it to avoid being covered by
+        // the fountain's water mesh or its transparent surface pass.
+        AddSetAttribute(init, blockBaseType, "position", 1, new Vector3(0f, 0.35f, 0f));
         AddSetAttribute(init, blockBaseType, "velocity", 0, Vector3.zero);
-        AddSetAttribute(init, blockBaseType, "size", 0, 0.16f);
-        AddSetAttribute(init, blockBaseType, "lifetime", 0, 0.24f);
-        AddSetAttribute(init, blockBaseType, "alpha", 0, 0.25f);
+        AddSetAttribute(init, blockBaseType, "size", 0, 0.5f);
+        AddSetAttribute(init, blockBaseType, "scale", 0, Vector3.one);
+        AddSetAttribute(init, blockBaseType, "lifetime", 0, 0.7f);
+        AddSetAttribute(init, blockBaseType, "color", 0, Vector3.one);
+        // The atlas has a maximum alpha of 1; this caps final foam opacity at 0.1.
+        AddSetAttribute(init, blockBaseType, "alpha", 0, 0.1f);
+        EnsureRandomAttribute(init, blockBaseType,
+            init.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance),
+            "size", 2, new Vector3(0.38f, 0f, 0f), new Vector3(0.68f, 0f, 0f));
+        EnsureRandomAttribute(init, blockBaseType,
+            init.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance),
+            "angle", 2, new Vector3(-Mathf.PI, 0f, 0f), new Vector3(Mathf.PI, 0f, 0f));
+        EnsureRandomAttribute(init, blockBaseType,
+            init.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance),
+            "texIndex", 2, Vector3.zero, new Vector3(19f, 0f, 0f));
 
-        ClearOutputBlocks(bubbleOutput, blockBaseType);
-        ClearOutputBlocks(ringOutput, blockBaseType);
-        AddSetAttribute(bubbleOutput, blockBaseType, "texIndex", 0, 20f);
-        AddCurveAttribute(bubbleOutput, blockBaseType, "size", "Overwrite", new AnimationCurve(
-            new Keyframe(0f, 0.2f), new Keyframe(1f, 0.2f)));
-        bubbleOutput.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(bubbleOutput, null);
+        AddCurveAttribute(update, blockBaseType, "alpha", "Overwrite", new AnimationCurve(
+            new Keyframe(0f, 0.1f, -0.1f, -0.1f),
+            new Keyframe(1f, 0f, -0.1f, -0.1f)));
+        AddCurveAttribute(update, blockBaseType, "scale", "Overwrite", new AnimationCurve(
+            new Keyframe(0f, 1f, 0.3f, 0.3f),
+            new Keyframe(1f, 1.3f, 0.3f, 0.3f)));
+        RemoveFlipbookPlayer(update);
 
-        SetContextTexture(ringOutput, AssetDatabase.LoadAssetAtPath<Texture2D>(RippleTexturePath));
-        AddSetAttribute(ringOutput, blockBaseType, "texIndex", 0, 0f);
-        AddCurveAttribute(ringOutput, blockBaseType, "size", "Overwrite", new AnimationCurve(
-            new Keyframe(0f, 0.08f), new Keyframe(0.88f, 0.8f), new Keyframe(1f, 0.8f)));
-        AddCurveAttribute(ringOutput, blockBaseType, "alpha", "Multiply", new AnimationCurve(
-            new Keyframe(0f, 1f), new Keyframe(0.78f, 0.85f), new Keyframe(1f, 0f)));
-
-        ConfigureImpactOutput(bubbleOutput, blockBaseType, horizontalPlane: false);
-        ConfigureImpactOutput(ringOutput, blockBaseType, horizontalPlane: true, flipbookColumns: 1f, flipbookRows: 1f);
+        SetContextTexture(foamOutput, AssetDatabase.LoadAssetAtPath<Texture2D>(FoamTexturePath), "mainTexture");
+        ConfigureImpactOutput(foamOutput, blockBaseType, horizontalPlane: true, flipbookColumns: 5f, flipbookRows: 4f);
         EnsureContextLink(init, update);
-        EnsureContextLink(update, ringOutput);
+        EnsureContextLink(update, foamOutput);
         ConfigureParticleCapacity(init, 51200);
+    }
+
+    private static object EnsureUnlitFoamOutput(object graph, object update, object existingOutput)
+    {
+        Type outputType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(),
+            "UnityEditor.VFX.VFXPlanarPrimitiveOutput");
+        if (outputType == null)
+            throw new InvalidOperationException("Unity VFX Graph does not provide a planar primitive output for the fountain foam.");
+
+        object output = existingOutput != null && existingOutput.GetType() == outputType
+            ? existingOutput
+            : null;
+        if (output == null)
+        {
+            if (existingOutput != null)
+            {
+                existingOutput.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(existingOutput, null);
+                RemoveGraphChild(graph, existingOutput);
+            }
+            output = ScriptableObject.CreateInstance(outputType);
+            graph.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(graph, new object[] { output, -1, false });
+        }
+
+        SetContextLabel(output, "fountain-impact-foam-output");
+        SetEnumField(output, "primitiveType", "Quad");
+        SetEnumField(output, "uvMode", "Flipbook");
+        SetEnumField(output, "flipbookLayout", "Texture2D");
+        SetBooleanField(output, "useSoftParticle", false);
+        output.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(output, new object[] { false });
+        EnsureContextLink(update, output);
+        EditorUtility.SetDirty((UnityEngine.Object)output);
+        return output;
+    }
+
+    private static void SetEnumField(object target, string fieldName, string value)
+    {
+        FieldInfo field = FindField(target.GetType(), fieldName);
+        if (field == null || !field.FieldType.IsEnum)
+            throw new InvalidOperationException("The HDRP foam output has no " + fieldName + " setting.");
+        field.SetValue(target, Enum.Parse(field.FieldType, value));
+    }
+
+    private static void SetBooleanField(object target, string fieldName, bool value)
+    {
+        FieldInfo field = FindField(target.GetType(), fieldName);
+        if (field == null || field.FieldType != typeof(bool))
+            throw new InvalidOperationException("The HDRP foam output has no " + fieldName + " setting.");
+        field.SetValue(target, value);
+    }
+
+    private static void RemoveFlipbookPlayer(object update)
+    {
+        const string blockTypeName = "UnityEditor.VFX.Block.FlipbookPlay";
+        foreach (object block in (GetChildren(update) ?? Enumerable.Empty<object>()).Cast<object>()
+            .Where(child => child.GetType().FullName == blockTypeName).ToArray())
+        {
+            foreach (object slot in GetInputSlots(block).Cast<object>().Concat(GetOutputSlots(block).Cast<object>()))
+                slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+            RemoveGraphChild(update, block);
+        }
     }
 
     private static void ClearOutputBlocks(object output, Type blockBaseType)
@@ -986,6 +1050,12 @@ public static class FountainVfxBundleBuilder
             FieldInfo zTestField = FindField(output.GetType(), "zTestMode");
             if (zTestField?.FieldType.IsEnum == true)
                 zTestField.SetValue(output, Enum.Parse(zTestField.FieldType, "Always"));
+            FieldInfo sortingPriorityField = FindField(output.GetType(), "sortingPriority");
+            if (sortingPriorityField?.FieldType == typeof(int))
+                // This shifts the transparent material render queue. Keep foam
+                // after the water surface (queue 3000) but just before the jet
+                // output (priority 50), so the jet particles blend over it.
+                sortingPriorityField.SetValue(output, 49);
         }
         else
             AddFixedHorizontalOrientation(output, blockBaseType);
@@ -996,14 +1066,14 @@ public static class FountainVfxBundleBuilder
         EditorUtility.SetDirty((UnityEngine.Object)output);
     }
 
-    private static void SetContextTexture(object context, Texture2D texture)
+    private static void SetContextTexture(object context, Texture2D texture, string textureSlotName = "mainTexture")
     {
         if (texture == null)
-            throw new InvalidOperationException("The dedicated fountain ripple texture is missing.");
+            throw new InvalidOperationException("A required fountain particle texture is missing.");
         object slot = GetInputSlots(context).Cast<object>().FirstOrDefault(candidate =>
-            string.Equals(candidate.GetType().GetProperty("name")?.GetValue(candidate) as string, "mainTexture", StringComparison.Ordinal));
+            string.Equals(candidate.GetType().GetProperty("name")?.GetValue(candidate) as string, textureSlotName, StringComparison.Ordinal));
         if (slot == null || GetSlotValueType(slot) != typeof(Texture2D))
-            throw new InvalidOperationException("The fountain ripple output has no Texture2D mainTexture slot.");
+            throw new InvalidOperationException("The fountain foam output has no Texture2D " + textureSlotName + " slot.");
         slot.GetType().GetProperty("value").SetValue(slot, texture);
     }
 
@@ -1142,7 +1212,8 @@ public static class FountainVfxBundleBuilder
         EditorUtility.SetDirty((UnityEngine.Object)block);
     }
 
-    private static void ConfigurePerParticleSplashVelocity(object graph, object initialize, Type blockBaseType)
+    private static void ConfigurePerParticleConeVelocity(object graph, object initialize, string labelPrefix,
+        float coneAngleDegrees, float minimumSpeed, float maximumSpeed)
     {
         object velocityBlock = (GetChildren(initialize) ?? Enumerable.Empty<object>()).Cast<object>()
             .FirstOrDefault(child => child.GetType().FullName == "UnityEditor.VFX.Block.SetAttribute" &&
@@ -1159,24 +1230,35 @@ public static class FountainVfxBundleBuilder
             throw new InvalidOperationException("The splash velocity block has no Velocity input.");
         velocitySlot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(velocitySlot, new object[] { true });
 
-        RemoveLabeledOperator(graph, "fountain-spray-direction-x");
-        RemoveLabeledOperator(graph, "fountain-spray-direction-z");
-        RemoveLabeledOperator(graph, "fountain-spray-normalize");
-        object azimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", "fountain-spray-azimuth");
-        object elevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", "fountain-spray-elevation");
-        object sinElevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Sine", "fountain-spray-sin-elevation");
-        object cosElevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Cosine", "fountain-spray-cos-elevation");
-        object cosAzimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Cosine", "fountain-spray-cos-azimuth");
-        object sinAzimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Sine", "fountain-spray-sin-azimuth");
-        object directionX = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", "fountain-spray-direction-x");
-        object directionZ = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", "fountain-spray-direction-z");
-        object randomSpeed = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", "fountain-spray-speed");
-        object direction = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.AppendVector", "fountain-spray-direction");
-        object velocity = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", "fountain-spray-velocity");
+        string azimuthLabel = labelPrefix + "-azimuth";
+        string elevationLabel = labelPrefix + "-elevation";
+        string sinElevationLabel = labelPrefix + "-sin-elevation";
+        string cosElevationLabel = labelPrefix + "-cos-elevation";
+        string cosAzimuthLabel = labelPrefix + "-cos-azimuth";
+        string sinAzimuthLabel = labelPrefix + "-sin-azimuth";
+        string directionXLabel = labelPrefix + "-direction-x";
+        string directionZLabel = labelPrefix + "-direction-z";
+        string randomSpeedLabel = labelPrefix + "-speed";
+        string directionLabel = labelPrefix + "-direction";
+        string velocityLabel = labelPrefix + "-velocity";
+        RemoveLabeledOperator(graph, directionXLabel);
+        RemoveLabeledOperator(graph, directionZLabel);
+        RemoveLabeledOperator(graph, labelPrefix + "-normalize");
+        object azimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", azimuthLabel);
+        object elevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", elevationLabel);
+        object sinElevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Sine", sinElevationLabel);
+        object cosElevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Cosine", cosElevationLabel);
+        object cosAzimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Cosine", cosAzimuthLabel);
+        object sinAzimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Sine", sinAzimuthLabel);
+        object directionX = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", directionXLabel);
+        object directionZ = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", directionZLabel);
+        object randomSpeed = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", randomSpeedLabel);
+        object direction = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.AppendVector", directionLabel);
+        object velocity = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", velocityLabel);
 
         ConfigureParticleRandom(azimuth, 0f, 2f * Mathf.PI);
-        ConfigureParticleRandom(elevation, 0f, Mathf.PI * 0.25f);
-        ConfigureParticleRandom(randomSpeed, 1.75f, 3.5f);
+        ConfigureParticleRandom(elevation, 0f, coneAngleDegrees * Mathf.Deg2Rad);
+        ConfigureParticleRandom(randomSpeed, minimumSpeed, maximumSpeed);
         ConfigureScalarOperator(directionX);
         ConfigureScalarOperator(directionZ);
         ConfigureThreeFloatAppend(direction);
@@ -1242,7 +1324,10 @@ public static class FountainVfxBundleBuilder
     {
         FieldInfo seedMode = FindField(node.GetType(), "seed");
         seedMode.SetValue(node, Enum.Parse(seedMode.FieldType, "PerParticle"));
-        FindField(node.GetType(), "constant")?.SetValue(node, true);
+        // A non-constant random operator derives its stream from the operator's
+        // own RandId and particle ID. This avoids coupling azimuth, cone angle,
+        // and speed through the same fixed per-particle seed input.
+        FindField(node.GetType(), "constant")?.SetValue(node, false);
         node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
         SetOperatorInputValue(node, "min", min);
         SetOperatorInputValue(node, "max", max);
@@ -1440,12 +1525,10 @@ public static class FountainVfxBundleBuilder
             graphText = graphText.Replace(templateWaterGradient, shadedWaterGradient);
         else
             graphText = ReplaceSerializedValue(graphText, oldWaterGradient, shadedWaterGradient);
-        if (graphText.Contains("m_SerializableObject: 90"))
-            graphText = ReplaceSerializedValue(graphText, "m_SerializableObject: 90", "m_SerializableObject: 1440");
-        graphText = graphText.Replace("m_SerializableObject: 360", "m_SerializableObject: 1440")
-            .Replace("m_SerializableObject: 720", "m_SerializableObject: 1440")
-            .Replace("m_SerializableObject: 180", "m_SerializableObject: 1440")
-            .Replace("m_SerializableObject: 1.8", "m_SerializableObject: 2.1")
+        graphText = Regex.Replace(graphText,
+            @"m_SerializableObject: (?:90|180|360|720|1440)(?!\d)",
+            "m_SerializableObject: 2880");
+        graphText = graphText.Replace("m_SerializableObject: 1.8", "m_SerializableObject: 2.1")
             .Replace("m_SerializableObject: 2.2", "m_SerializableObject: 3.6")
             .Replace("\"x\":-0.65,\"y\":4.0,\"z\":-0.65", "\"x\":-0.6,\"y\":9.8,\"z\":-0.6")
             .Replace("\"x\":0.65,\"y\":7.0,\"z\":0.65", "\"x\":0.6,\"y\":17.15,\"z\":0.6");
@@ -1510,7 +1593,7 @@ public static class FountainVfxBundleBuilder
         AssetBundleBuild build = new AssetBundleBuild
         {
             assetBundleName = BundleName,
-            assetNames = new[] { AssetPath, DropletTexturePath },
+            assetNames = new[] { AssetPath, DropletTexturePath, FoamTexturePath },
         };
         Debug.Log("Asset bundle assignments: " + string.Join(", ", AssetDatabase.GetAllAssetBundleNames()));
         AssetBundleManifest manifest = BuildPipeline.BuildAssetBundles(
@@ -1539,6 +1622,9 @@ public static class FountainVfxBundleBuilder
             Texture2D bundledTexture = bundle.LoadAsset<Texture2D>(DropletTexturePath.ToLowerInvariant());
             if (bundledTexture == null)
                 throw new InvalidOperationException("The bundle does not contain its custom water-droplet texture.");
+            Texture2D bundledFoamTexture = bundle.LoadAsset<Texture2D>(FoamTexturePath.ToLowerInvariant());
+            if (bundledFoamTexture == null)
+                throw new InvalidOperationException("The bundle does not contain its foam atlas.");
         }
         finally
         {

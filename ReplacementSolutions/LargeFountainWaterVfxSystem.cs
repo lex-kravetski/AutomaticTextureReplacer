@@ -7,6 +7,7 @@ using Game.Common;
 using Game.Objects;
 using Game.Prefabs;
 using Game.Rendering;
+using Game.Simulation;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -26,7 +27,7 @@ namespace AutomaticTextureReplacer
         private const string GraphAssetName = "assets/effects/fountainwaterjet.vfx";
         private const float LodDistance = 300f;
         private const int FountainDiscoveryIntervalFrames = 120;
-        private const float JetParticleSpawnRate = 1440f;
+        private const float JetParticleSpawnRate = 2880f;
         private const float ParticleTelemetryIntervalSeconds = 10f;
         private const int SprayParticlesPerGpuDeathEvent = 12;
 
@@ -34,6 +35,7 @@ namespace AutomaticTextureReplacer
         private EntityQuery m_ExistingObjectQuery;
         private PrefabSystem m_PrefabSystem;
         private RenderingSystem m_RenderingSystem;
+        private SimulationSystem m_SimulationSystem;
         private Entity m_FountainEntity;
         private AssetBundle m_EffectBundle;
         private VisualEffectAsset m_EffectAsset;
@@ -75,6 +77,7 @@ namespace AutomaticTextureReplacer
             base.OnCreate();
             m_PrefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
             m_RenderingSystem = World.GetOrCreateSystemManaged<RenderingSystem>();
+            m_SimulationSystem = World.GetOrCreateSystemManaged<SimulationSystem>();
 
             m_PrefabQuery = GetEntityQuery(new EntityQueryDesc
             {
@@ -269,7 +272,10 @@ namespace AutomaticTextureReplacer
             Vector3 cameraPosition = mainCamera == null ? Vector3.zero : mainCamera.transform.position;
             bool canCullByDistance = mainCamera != null;
             float deltaTime = World.Time.DeltaTime;
-            float gamePlayRate = m_RenderingSystem.frameDelta / math.max(1e-6f, deltaTime * 60f);
+            bool simulationPaused = m_SimulationSystem.selectedSpeed <= 0f;
+            float gamePlayRate = simulationPaused
+                ? 0f
+                : m_RenderingSystem.frameDelta / math.max(1e-6f, deltaTime * 60f);
             quaternion localRotation = quaternion.EulerXYZ(
                 math.radians(new float3(RotationX, RotationY, RotationZ)));
 
