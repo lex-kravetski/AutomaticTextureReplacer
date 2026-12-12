@@ -100,6 +100,10 @@ public static class FountainVfxBundleBuilder
                 float glintY = Mathf.Cos((spriteIndex + 1) * 1.73f) * 0.36f;
                 float highlight = Mathf.Exp(-(((u - glintX) * (u - glintX)) / 0.012f + ((v - glintY) * (v - glintY)) / 0.11f) * 2f) * body;
                 float secondaryGlint = Mathf.Exp(-(((u + glintX * 0.8f) * (u + glintX * 0.8f)) / 0.01f + ((v + glintY * 0.65f) * (v + glintY * 0.65f)) / 0.025f) * 2f) * body;
+                float interiorDepth = Mathf.Clamp01(-distance / 0.12f);
+                float opacityFlow = Mathf.Sin((u * 8.5f + v * 3.2f + spriteIndex * 0.37f) * Mathf.PI) *
+                    Mathf.Sin((v * 7.1f - u * 2.4f + spriteIndex * 0.61f) * Mathf.PI);
+                float opacityVariation = Mathf.Clamp(0.82f + opacityFlow * 0.1f + interiorDepth * 0.13f, 0.68f, 1.08f);
                 float diffuse = 0.55f + 0.43f * Mathf.Clamp01(Vector2.Dot(surfaceNormal, new Vector2(-0.45f, 0.9f)));
                 float specular = Mathf.Clamp01(Mathf.Max(highlight, secondaryGlint * 0.72f) + rim * 0.28f);
                 Color waterBody = new Color(0.72f, 0.82f, 0.9f, 1f) * diffuse;
@@ -108,7 +112,7 @@ public static class FountainVfxBundleBuilder
                     Mathf.Lerp(waterBody.r, waterHighlight.r, specular),
                     Mathf.Lerp(waterBody.g, waterHighlight.g, specular),
                     Mathf.Lerp(waterBody.b, waterHighlight.b, specular),
-                    Mathf.Clamp01(body * 0.5f + rim * 0.16f + highlight * 0.68f + secondaryGlint * 0.48f));
+                    Mathf.Clamp01(body * 0.5f * opacityVariation + rim * 0.12f + highlight * 0.68f + secondaryGlint * 0.48f));
             }
         }
 
