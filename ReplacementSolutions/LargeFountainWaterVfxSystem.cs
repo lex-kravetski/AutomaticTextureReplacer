@@ -25,9 +25,12 @@ namespace AutomaticTextureReplacer
         private const string BundleName = "fountainwaterjet";
         private const string GraphAssetName = "assets/effects/fountainwaterjet.vfx";
         private const float LodDistance = 300f;
+        private const int FountainDiscoveryIntervalFrames = 120;
+        private const float JetParticleSpawnRate = 1440f;
+        private const float ParticleTelemetryIntervalSeconds = 10f;
+        private const int SprayParticlesPerGpuDeathEvent = 12;
 
         private EntityQuery m_PrefabQuery;
-        private EntityQuery m_FountainObjectQuery;
         private EntityQuery m_ExistingObjectQuery;
         private PrefabSystem m_PrefabSystem;
         private RenderingSystem m_RenderingSystem;
@@ -40,16 +43,25 @@ namespace AutomaticTextureReplacer
         private bool m_LastInjectEnabled;
         private bool m_RuntimeStateLogged;
         private int m_RuntimeStateFrames;
-        private int m_ExistingScanCooldown;
-        private int m_ExistingScanAttempts;
+        private int m_FountainDiscoveryCooldown;
+        private bool m_InitialFountainScanLogged;
         private int m_SearchCooldown;
         private readonly Dictionary<Entity, VisualEffect> m_FountainEffects = new Dictionary<Entity, VisualEffect>();
+        private readonly Dictionary<Entity, ParticleTelemetry> m_ParticleTelemetry = new Dictionary<Entity, ParticleTelemetry>();
         private readonly HashSet<Entity> m_FountainPrefabEntities = new HashSet<Entity>();
         private readonly List<Entity> m_EntitiesToRemove = new List<Entity>();
 
+        private struct ParticleTelemetry
+        {
+            public float ElapsedSeconds;
+            public float EstimatedJetBirths;
+            public int PreviousAliveParticles;
+            public bool HasAliveSample;
+        }
+
         private static bool InjectEnabled => Mod.Settings?.FountainWaterVfxInject ?? true;
         private static float PositionX => Mod.Settings?.FountainWaterVfxPositionX ?? 0f;
-        private static float PositionY => Mod.Settings?.FountainWaterVfxPositionY ?? 0.5f;
+        private static float PositionY => Mod.Settings?.FountainWaterVfxPositionY ?? 0.51f;
         private static float PositionZ => Mod.Settings?.FountainWaterVfxPositionZ ?? 0f;
         private static float RotationX => Mod.Settings?.FountainWaterVfxRotationX ?? 0f;
         private static float RotationY => Mod.Settings?.FountainWaterVfxRotationY ?? 0f;
@@ -67,21 +79,6 @@ namespace AutomaticTextureReplacer
             m_PrefabQuery = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<PrefabData>() },
-                None = new[] { ComponentType.ReadOnly<Deleted>() },
-            });
-            m_FountainObjectQuery = GetEntityQuery(new EntityQueryDesc
-            {
-                All = new[]
-                {
-                    ComponentType.ReadOnly<Game.Objects.Object>(),
-                    ComponentType.ReadOnly<PrefabRef>(),
-                    ComponentType.ReadOnly<Game.Objects.Transform>(),
-                },
-                Any = new[]
-                {
-                    ComponentType.ReadOnly<Created>(),
-                    ComponentType.ReadOnly<Updated>(),
-                },
                 None = new[] { ComponentType.ReadOnly<Deleted>() },
             });
             m_ExistingObjectQuery = GetEntityQuery(new EntityQueryDesc
@@ -108,8 +105,8 @@ namespace AutomaticTextureReplacer
             if (!m_LastInjectEnabled)
             {
                 m_LastInjectEnabled = true;
-                m_ExistingScanCooldown = 0;
-                m_ExistingScanAttempts = 0;
+                m_FountainDiscoveryCooldown = 0;
+                m_InitialFountainScanLogged = false;
             }
 
             if (!m_EffectLoadAttempted && !TryLoadEffectAsset())
@@ -130,29 +127,28 @@ namespace AutomaticTextureReplacer
                     return;
             }
 
-            if (m_ExistingScanAttempts == 0 || (m_ExistingScanAttempts < 10 && m_ExistingScanCooldown <= 0))
+            // This full-world object query is deliberately rate-limited. Running it
+            // every frame allocates and walks every built object while only a new
+            // fountain needs discovery.
+            if (m_FountainDiscoveryCooldown <= 0)
             {
                 int attached = DiscoverFountains(m_ExistingObjectQuery, out int matchingPrefabs);
-                m_ExistingScanAttempts++;
-                m_ExistingScanCooldown = 60;
-                if (m_ExistingScanAttempts == 1 || attached > 0)
+                m_FountainDiscoveryCooldown = FountainDiscoveryIntervalFrames;
+                if (!m_InitialFountainScanLogged || attached > 0)
                 {
                     Mod.Log.InfoFormat(
-                        "Existing fountain scan {0}: objects={1}, matching={2}, effects attached={3}",
-                        m_ExistingScanAttempts,
+                        "Fountain discovery scan: objects={0}, matching new fountains={1}, effects attached={2}",
                         m_ExistingObjectQuery.CalculateEntityCount(),
                         matchingPrefabs,
                         attached);
+                    m_InitialFountainScanLogged = true;
                 }
-                if (matchingPrefabs > 0 || m_ExistingScanAttempts >= 10)
-                    m_ExistingScanAttempts = 10;
             }
-            else if (m_ExistingScanCooldown > 0)
+            else
             {
-                m_ExistingScanCooldown--;
+                m_FountainDiscoveryCooldown--;
             }
 
-            DiscoverFountains(m_FountainObjectQuery, out _);
             UpdateFountainEffects();
         }
 
@@ -259,6 +255,7 @@ namespace AutomaticTextureReplacer
                     effect.Play();
                     effect.playRate = 0f;
                     m_FountainEffects.Add(entity, effect);
+                    m_ParticleTelemetry[entity] = default;
                     attached++;
                 }
             }
@@ -286,6 +283,7 @@ namespace AutomaticTextureReplacer
                     if (effect != null)
                         UnityEngine.Object.Destroy(effect.gameObject);
                     m_EntitiesToRemove.Add(entity);
+                    m_ParticleTelemetry.Remove(entity);
                     continue;
                 }
 
@@ -304,7 +302,42 @@ namespace AutomaticTextureReplacer
                     effect.gameObject.SetActive(withinLod);
 
                 if (withinLod)
+                {
                     effect.playRate = gamePlayRate * JetIntensity;
+
+                    ParticleTelemetry telemetry = m_ParticleTelemetry.TryGetValue(entity, out ParticleTelemetry current)
+                        ? current
+                        : default;
+                    float frameSeconds = Mathf.Max(0f, UnityEngine.Time.unscaledDeltaTime);
+                    telemetry.ElapsedSeconds += frameSeconds;
+                    telemetry.EstimatedJetBirths += JetParticleSpawnRate * Mathf.Max(0f, effect.playRate) * frameSeconds;
+
+                    if (telemetry.ElapsedSeconds >= ParticleTelemetryIntervalSeconds)
+                    {
+                        // aliveParticleCount is sampled only once per telemetry window. It is
+                        // the VFX Graph-wide total (jet, ripples, and spray), not a per-system count.
+                        int aliveParticles = effect.aliveParticleCount;
+                        int aliveDelta = telemetry.HasAliveSample
+                            ? aliveParticles - telemetry.PreviousAliveParticles
+                            : aliveParticles;
+                        float expectedSpraysIfEveryJetParticleDies = telemetry.EstimatedJetBirths * SprayParticlesPerGpuDeathEvent;
+
+                        Mod.Log.InfoFormat(
+                            "Fountain particle telemetry (10s window): entity={0}, jetBirthsEstimate={1}, aliveAllSystems={2}, aliveDelta={3}, expectedSpraysIfAllEstimatedBirthsDie={4}, actualGpuDeathsAndSprays=not exposed by VisualEffect API",
+                            entity,
+                            Mathf.RoundToInt(telemetry.EstimatedJetBirths),
+                            aliveParticles,
+                            aliveDelta,
+                            Mathf.RoundToInt(expectedSpraysIfEveryJetParticleDies));
+
+                        telemetry.PreviousAliveParticles = aliveParticles;
+                        telemetry.HasAliveSample = true;
+                        telemetry.ElapsedSeconds = 0f;
+                        telemetry.EstimatedJetBirths = 0f;
+                    }
+
+                    m_ParticleTelemetry[entity] = telemetry;
+                }
 
                 if (!m_RuntimeStateLogged && withinLod && ++m_RuntimeStateFrames >= 120)
                 {
@@ -333,6 +366,7 @@ namespace AutomaticTextureReplacer
             }
 
             m_FountainEffects.Clear();
+            m_ParticleTelemetry.Clear();
         }
 
         protected override void OnDestroy()

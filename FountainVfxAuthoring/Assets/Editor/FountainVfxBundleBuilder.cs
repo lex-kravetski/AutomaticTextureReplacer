@@ -3,6 +3,7 @@ using System.Collections;
 using System.Linq;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -13,9 +14,13 @@ public static class FountainVfxBundleBuilder
 {
     private const string AssetPath = "Assets/Effects/FountainWaterJet.vfx";
     private const string DropletTexturePath = "Assets/Effects/WaterDroplet.png";
+    private const string RippleTexturePath = "Assets/Effects/FountainRipple.png";
     private const string PipelineAssetPath = "Assets/Settings/FountainAuthoringHDRP.asset";
     private const string BundleName = "fountainwaterjet";
     private const string DefaultParticleTextureGuid = "276d9e395ae18fe40a9b4988549f2349";
+    private const float FountainWaterSurfaceY = 0.5f;
+    private const float FountainJetOriginY = 0.51f;
+    private const float ImpactPlaneLocalY = FountainWaterSurfaceY - FountainJetOriginY;
 
     [MenuItem("Tools/Fountain VFX/Build graph bundle")]
     public static void BuildFromMenu()
@@ -43,6 +48,7 @@ public static class FountainVfxBundleBuilder
     {
         EnsureHdrpPipeline();
         EnsureDropletTexture();
+        EnsureRippleTexture();
 
         if (!File.Exists(AssetPath))
         {
@@ -64,6 +70,7 @@ public static class FountainVfxBundleBuilder
         AssetDatabase.SaveAssets();
         TuneParticleAppearance();
         AddPerParticleVariation();
+        AddImpactRippleSystem();
         AssetDatabase.SaveAssets();
     }
 
@@ -72,7 +79,7 @@ public static class FountainVfxBundleBuilder
         Directory.CreateDirectory("Assets/Effects");
         const int tileSize = 256;
         const int columns = 5;
-        const int rows = 4;
+        const int rows = 5;
         int width = tileSize * columns;
         int height = tileSize * rows;
         var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, false)
@@ -88,10 +95,32 @@ public static class FountainVfxBundleBuilder
             for (int x = 0; x < width; x++)
             {
                 int column = x / tileSize;
-                int row = y / tileSize;
+                // VFX Graph numbers flipbook cells from the top row, while texture
+                // pixels are written from the bottom row.
+                int row = rows - 1 - y / tileSize;
                 int spriteIndex = row * columns + column;
                 float u = ((x % tileSize) + 0.5f) * 2f / tileSize - 1f;
                 float v = ((y % tileSize) + 0.5f) * 2f / tileSize - 1f;
+                if (spriteIndex == 20)
+                {
+                    float radius = Mathf.Sqrt((u * u) / 0.42f + (v * v) / 0.13f);
+                    float edge = 0.76f + 0.035f * Mathf.Sin(Mathf.Atan2(v, u) * 5f + 0.4f);
+                    float bubbleBody = 1f - Mathf.SmoothStep(edge - 0.08f, edge + 0.06f, radius);
+                    float bubbleRim = Mathf.Exp(-Mathf.Pow(radius - edge, 2f) / 0.004f);
+                    float glint = Mathf.Exp(-(((u + 0.16f) * (u + 0.16f)) / 0.045f + ((v - 0.09f) * (v - 0.09f)) / 0.018f) * 2f);
+                    Color bubblePixel = new Color(
+                        Mathf.Lerp(0.48f, 0.9f, glint + bubbleRim * 0.25f),
+                        Mathf.Lerp(0.65f, 0.97f, glint + bubbleRim * 0.25f),
+                        Mathf.Lerp(0.78f, 1f, glint + bubbleRim * 0.25f),
+                        Mathf.Clamp01(bubbleBody * 0.72f + bubbleRim * 0.16f + glint * 0.2f));
+                    pixels[y * width + x] = bubblePixel.a < 0.02f ? Color.clear : bubblePixel;
+                    continue;
+                }
+                if (spriteIndex == 21)
+                {
+                    pixels[y * width + x] = CreateRipplePixel(u, v);
+                    continue;
+                }
                 float distance = SplashDistance(u, v, sprites[spriteIndex], out Vector2 surfaceNormal);
                 float edgeBlend = Mathf.InverseLerp(-0.025f, 0.035f, distance);
                 float body = 1f - Mathf.SmoothStep(0f, 1f, edgeBlend);
@@ -135,6 +164,75 @@ public static class FountainVfxBundleBuilder
         textureImporter.SaveAndReimport();
     }
 
+    private static Color CreateRipplePixel(float u, float v)
+    {
+        float radius = Mathf.Sqrt(u * u + v * v);
+        float angle = Mathf.Atan2(v, u);
+        float irregularRadius = radius + Mathf.Sin(angle * 5f + 0.6f) * 0.014f +
+            Mathf.Sin(angle * 9f - 1.2f) * 0.006f;
+        float innerWave = Mathf.Exp(-Mathf.Pow(irregularRadius - 0.31f, 2f) / 0.0048f);
+        float outerWave = Mathf.Exp(-Mathf.Pow(irregularRadius - 0.68f, 2f) / 0.008f) * 0.76f;
+        float innerTrough = Mathf.Exp(-Mathf.Pow(irregularRadius - 0.405f, 2f) / 0.004f);
+        float outerTrough = Mathf.Exp(-Mathf.Pow(irregularRadius - 0.79f, 2f) / 0.005f) * 0.7f;
+        float innerArc = (0.7f + 0.3f * Mathf.Cos(angle * 3f + 0.75f)) * innerWave;
+        float outerArc = (0.68f + 0.32f * Mathf.Cos(angle * 4f + 1.9f)) * outerWave;
+        float fineGlint = Mathf.Exp(-Mathf.Pow(irregularRadius - 0.31f, 2f) / 0.0007f) * innerArc +
+            Mathf.Exp(-Mathf.Pow(irregularRadius - 0.68f, 2f) / 0.001f) * outerArc;
+        float centerFade = (1f - Mathf.SmoothStep(0.05f, 0.24f, radius)) * 0.12f;
+        float edgeFade = 1f - Mathf.SmoothStep(0.9f, 1.08f, radius);
+        float crest = Mathf.Clamp01(innerWave * 0.54f + outerWave * 0.42f);
+        float trough = Mathf.Clamp01(innerTrough * 0.18f + outerTrough * 0.14f);
+        float unevenness = 0.94f + 0.06f * Mathf.Sin(angle * 6f + 0.4f);
+        float ringAlpha = Mathf.Clamp01((crest * 0.62f + fineGlint * 0.7f + centerFade - trough * 0.08f) *
+            unevenness * edgeFade);
+        float waterShade = Mathf.Clamp01(0.28f + crest * 0.48f - trough * 0.22f);
+        float rippleHighlight = Mathf.Clamp01(fineGlint * 1.7f + innerArc * 0.2f + outerArc * 0.16f);
+        Color deepWater = new Color(0.3f, 0.49f, 0.61f, 1f);
+        Color waveFace = new Color(0.62f, 0.78f, 0.87f, 1f);
+        Color specularColor = new Color(0.98f, 1f, 1f, 1f);
+        Color waveColor = Color.Lerp(deepWater, waveFace, waterShade);
+        waveColor = Color.Lerp(waveColor, specularColor, rippleHighlight);
+        return new Color(waveColor.r, waveColor.g, waveColor.b, ringAlpha);
+    }
+
+    private static void EnsureRippleTexture()
+    {
+        Directory.CreateDirectory("Assets/Effects");
+        const int size = 256;
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, false)
+        {
+            name = "FountainRipple",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear,
+        };
+        var pixels = new Color[size * size];
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float u = ((x + 0.5f) * 2f / size) - 1f;
+                float v = ((y + 0.5f) * 2f / size) - 1f;
+                pixels[y * size + x] = CreateRipplePixel(u, v);
+            }
+        }
+        texture.SetPixels(pixels);
+        texture.Apply();
+        File.WriteAllBytes(RippleTexturePath, texture.EncodeToPNG());
+        UnityEngine.Object.DestroyImmediate(texture);
+
+        AssetDatabase.ImportAsset(RippleTexturePath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+        var importer = AssetImporter.GetAtPath(RippleTexturePath) as TextureImporter;
+        if (importer == null)
+            throw new InvalidOperationException("Unity did not import the fountain ripple texture.");
+        importer.textureType = TextureImporterType.Default;
+        importer.alphaIsTransparency = true;
+        importer.mipmapEnabled = false;
+        importer.filterMode = FilterMode.Bilinear;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.SaveAndReimport();
+    }
+
     private struct SplashSegment
     {
         public Vector2 start;
@@ -153,28 +251,54 @@ public static class FountainVfxBundleBuilder
     {
         var random = new System.Random(7401 + seed * 7919);
         var segments = new System.Collections.Generic.List<SplashSegment>();
-        var trunk = new Vector2[6];
-        trunk[0] = new Vector2((float)(random.NextDouble() * 0.16 - 0.08), -0.88f);
-        for (int i = 1; i < trunk.Length; i++)
-        {
-            float y = Mathf.Lerp(-0.88f, 0.84f, i / (float)(trunk.Length - 1));
-            float x = Mathf.Clamp(trunk[i - 1].x + (float)(random.NextDouble() * 0.34 - 0.17), -0.42f, 0.42f);
-            trunk[i] = new Vector2(x, y);
-            segments.Add(new SplashSegment(trunk[i - 1], trunk[i], Mathf.Lerp(0.075f, 0.15f, (float)random.NextDouble())));
-        }
+        int shape = seed % 3;
+        float angle = (float)(random.NextDouble() * Mathf.PI * 2f);
+        Vector2 axis = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+        Vector2 side = new Vector2(-axis.y, axis.x);
+        float length = shape == 0 ? 0.55f : shape == 1 ? 0.9f : 1.15f;
+        float centerJitter = (float)(random.NextDouble() * 0.1 - 0.05);
 
-        for (int branch = 0; branch < 7; branch++)
+        if (shape == 0)
         {
-            int rootIndex = random.Next(1, trunk.Length - 1);
-            Vector2 root = trunk[rootIndex];
-            float side = random.Next(0, 2) == 0 ? -1f : 1f;
-            float reach = Mathf.Lerp(0.28f, 0.72f, (float)random.NextDouble());
-            float endY = Mathf.Clamp(root.y + (float)(random.NextDouble() * 0.46 - 0.23), -0.78f, 0.82f);
-            var joint = new Vector2(Mathf.Clamp(root.x + side * reach * 0.48f, -0.82f, 0.82f), Mathf.Lerp(root.y, endY, 0.55f));
-            var tip = new Vector2(Mathf.Clamp(root.x + side * reach, -0.9f, 0.9f), endY);
-            float radius = Mathf.Lerp(0.045f, 0.105f, (float)random.NextDouble());
-            segments.Add(new SplashSegment(root, joint, radius));
-            segments.Add(new SplashSegment(joint, tip, radius * Mathf.Lerp(0.72f, 1.25f, (float)random.NextDouble())));
+            // A compact, gently curved irregular drop made from overlapping rounded lobes.
+            int lobes = random.Next(4, 7);
+            Vector2 previous = new Vector2(centerJitter, 0f);
+            for (int i = 0; i < lobes; i++)
+            {
+                float t = i / (float)(lobes - 1) - 0.5f;
+                Vector2 point = axis * (t * length) + side * (Mathf.Sin((t + 0.5f) * Mathf.PI) * 0.14f + centerJitter);
+                float radius = Mathf.Lerp(0.19f, 0.3f, (float)random.NextDouble());
+                segments.Add(new SplashSegment(point, point, radius));
+                if (i > 0)
+                    segments.Add(new SplashSegment(previous, point, Mathf.Lerp(0.1f, 0.15f, (float)random.NextDouble())));
+                previous = point;
+            }
+        }
+        else
+        {
+            int lobes = shape == 1 ? 2 : 3;
+            Vector2[] centers = new Vector2[lobes];
+            centers[0] = axis * (-length * 0.34f) + side * centerJitter;
+            for (int i = 1; i < lobes; i++)
+            {
+                float bend = (float)(random.NextDouble() * 0.8 - 0.4);
+                float direction = angle + (i == 1 ? 0f : Mathf.PI * 0.5f + bend);
+                Vector2 bond = new Vector2(Mathf.Cos(direction), Mathf.Sin(direction)) *
+                    Mathf.Lerp(0.34f, 0.43f, (float)random.NextDouble());
+                centers[i] = centers[i - 1] + bond;
+                centers[i] += side * (float)(random.NextDouble() * 0.1 - 0.05);
+                float bulbRadius = Mathf.Lerp(0.22f, 0.32f, (float)random.NextDouble());
+                segments.Add(new SplashSegment(centers[i], centers[i], bulbRadius));
+            }
+            float firstBulbRadius = Mathf.Lerp(0.22f, 0.32f, (float)random.NextDouble());
+            segments.Add(new SplashSegment(centers[0], centers[0], firstBulbRadius));
+
+            for (int i = 1; i < centers.Length; i++)
+            {
+                // Narrower rounded bridges leave a readable dumbbell silhouette while
+                // the smooth union keeps every transition soft and free of sharp tips.
+                segments.Add(new SplashSegment(centers[i - 1], centers[i], Mathf.Lerp(0.12f, 0.17f, (float)random.NextDouble())));
+            }
         }
         return segments.ToArray();
     }
@@ -183,32 +307,25 @@ public static class FountainVfxBundleBuilder
     {
         float distance = float.MaxValue;
         surfaceNormal = Vector2.up;
-        Vector2 normalSum = Vector2.zero;
-        float normalWeightSum = 0f;
+        Vector2 blendedNormal = Vector2.up;
         foreach (SplashSegment segment in segments)
         {
             float candidateDistance = DistanceToSegment(x, y, segment, out Vector2 candidateNormal);
-            if (candidateDistance < distance)
+            if (distance == float.MaxValue)
             {
-                if (distance < float.MaxValue)
-                {
-                    float rescale = Mathf.Exp((candidateDistance - distance) * 6f);
-                    normalSum *= rescale;
-                    normalWeightSum *= rescale;
-                }
                 distance = candidateDistance;
-                normalSum += candidateNormal;
-                normalWeightSum += 1f;
+                blendedNormal = candidateNormal;
             }
             else
             {
-                float weight = Mathf.Exp((distance - candidateDistance) * 6f);
-                normalSum += candidateNormal * weight;
-                normalWeightSum += weight;
+                const float smoothness = 0.105f;
+                float blend = Mathf.Clamp01(0.5f + 0.5f * (candidateDistance - distance) / smoothness);
+                distance = Mathf.Lerp(candidateDistance, distance, blend) - smoothness * blend * (1f - blend);
+                blendedNormal = (candidateNormal * (1f - blend) + blendedNormal * blend).normalized;
             }
         }
-        if (normalWeightSum > 1e-5f && normalSum.sqrMagnitude > 1e-5f)
-            surfaceNormal = normalSum.normalized;
+        if (blendedNormal.sqrMagnitude > 1e-5f)
+            surfaceNormal = blendedNormal;
         return distance;
     }
 
@@ -217,7 +334,9 @@ public static class FountainVfxBundleBuilder
         float dx = segment.end.x - segment.start.x;
         float dy = segment.end.y - segment.start.y;
         float lengthSquared = dx * dx + dy * dy;
-        float t = Mathf.Clamp01(((x - segment.start.x) * dx + (y - segment.start.y) * dy) / lengthSquared);
+        float t = lengthSquared > 1e-8f
+            ? Mathf.Clamp01(((x - segment.start.x) * dx + (y - segment.start.y) * dy) / lengthSquared)
+            : 0f;
         float offsetX = x - (segment.start.x + t * dx);
         float offsetY = y - (segment.start.y + t * dy);
         float distanceToCenter = Mathf.Sqrt(offsetX * offsetX + offsetY * offsetY);
@@ -300,7 +419,7 @@ public static class FountainVfxBundleBuilder
 
         MethodInfo addChild = initialize.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "size", 2,
-            new Vector3(0.85f, 0f, 0f), new Vector3(1.35f, 0f, 0f));
+            new Vector3(1.7f, 0f, 0f), new Vector3(2.7f, 0f, 0f));
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "scale", 2,
             new Vector3(0.8f, 0.72f, 1f), new Vector3(1.35f, 1.5f, 1f));
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "angle", 1,
@@ -309,9 +428,19 @@ public static class FountainVfxBundleBuilder
             Vector3.zero, new Vector3(19f, 0f, 0f));
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "angularVelocityZ", 2,
             new Vector3(-7.5f, 0f, 0f), new Vector3(7.5f, 0f, 0f));
+        EnsureRandomAttribute(initialize, blockBaseType, addChild, "lifetime", 2,
+            new Vector3(8f, 0f, 0f), new Vector3(10f, 0f, 0f));
 
         foreach (object context in GetChildren(graph).Cast<object>())
         {
+            FieldInfo sortField = FindField(context.GetType(), "sort");
+            if (sortField?.FieldType.IsEnum == true)
+            {
+                bool impactOutput = (GetContextLabel(context) ?? string.Empty).StartsWith("fountain-impact-", StringComparison.Ordinal);
+                sortField.SetValue(context, Enum.Parse(sortField.FieldType, impactOutput ? "Off" : "Auto"));
+                EditorUtility.SetDirty((UnityEngine.Object)context);
+            }
+
             FieldInfo zTestField = FindField(context.GetType(), "zTestMode");
             if (zTestField != null && zTestField.FieldType.IsEnum)
             {
@@ -337,7 +466,7 @@ public static class FountainVfxBundleBuilder
                 foreach (object slot in GetInputSlots(context))
                 {
                     if ((string)slot.GetType().GetProperty("name").GetValue(slot) == "flipBookSize")
-                        slot.GetType().GetProperty("value").SetValue(slot, new Vector2(5f, 4f));
+                        slot.GetType().GetProperty("value").SetValue(slot, new Vector2(5f, 5f));
                 }
                 EditorUtility.SetDirty((UnityEngine.Object)context);
             }
@@ -392,7 +521,11 @@ public static class FountainVfxBundleBuilder
 
         FieldInfo randomField = FindField(block.GetType(), "Random");
         if (randomField != null && randomField.FieldType.IsEnum)
+        {
             randomField.SetValue(block, Enum.ToObject(randomField.FieldType, randomMode));
+            block.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+                ?.Invoke(block, new object[] { false });
+        }
 
         foreach (object slot in GetInputSlots(block))
         {
@@ -449,11 +582,17 @@ public static class FountainVfxBundleBuilder
         return assemblies.Select(assembly => assembly.GetType(fullName)).FirstOrDefault(type => type != null);
     }
 
-    private static void EnsureBlock(string blockTypeName, object context, Type blockBaseType, MethodInfo addChild, bool gravity)
+    private static void EnsureBlock(string blockTypeName, object context, Type blockBaseType, MethodInfo addChild,
+        bool gravity, float? killPlaneY = null)
     {
         IEnumerable children = GetChildren(context);
-        if (children?.Cast<object>().Any(child => child.GetType().FullName == blockTypeName) == true)
+        object existing = children?.Cast<object>().FirstOrDefault(child => child.GetType().FullName == blockTypeName);
+        if (existing != null)
+        {
+            if (!gravity)
+                SetKillPlane(existing, killPlaneY ?? ImpactPlaneLocalY);
             return;
+        }
 
         Assembly editorAssembly = blockBaseType.Assembly;
         Type blockType = editorAssembly.GetType(blockTypeName);
@@ -473,7 +612,7 @@ public static class FountainVfxBundleBuilder
         }
         else
         {
-            valueType.GetField("center").SetValue(value, new Vector3(0f, -10.15f, 0f));
+            valueType.GetField("center").SetValue(value, new Vector3(0f, (killPlaneY ?? ImpactPlaneLocalY) - 10f, 0f));
             valueType.GetField("size").SetValue(value, new Vector3(1000f, 20f, 1000f));
         }
 
@@ -482,9 +621,779 @@ public static class FountainVfxBundleBuilder
         Debug.Log("Added fountain VFX block: " + blockTypeName);
     }
 
+    private static void SetKillPlane(object killBlock, float localPlaneY)
+    {
+        object slot = GetInputSlots(killBlock).Cast<object>().FirstOrDefault();
+        if (slot == null)
+            throw new InvalidOperationException("The fountain Kill AABox block has no bounds input.");
+        Type valueType = GetSlotValueType(slot);
+        object value = Activator.CreateInstance(valueType);
+        valueType.GetField("center").SetValue(value, new Vector3(0f, localPlaneY - 10f, 0f));
+        valueType.GetField("size").SetValue(value, new Vector3(1000f, 20f, 1000f));
+        slot.GetType().GetProperty("value").SetValue(slot, value);
+    }
+
+    private static void ConfigureParticleBounds(object initialize, Vector3 center, Vector3 size)
+    {
+        object data = initialize.GetType().GetMethod("GetData", BindingFlags.Public | BindingFlags.Instance).Invoke(initialize, null);
+        FieldInfo boundsMode = FindField(data.GetType(), "boundsMode");
+        if (boundsMode == null || !boundsMode.FieldType.IsEnum)
+            throw new InvalidOperationException("Could not set manual VFX particle bounds.");
+        object manualBounds = Enum.ToObject(boundsMode.FieldType, 1);
+        data.GetType().GetMethod("SetSettingValue", new[] { typeof(string), typeof(object) })
+            ?.Invoke(data, new[] { (object)"boundsMode", manualBounds });
+        boundsMode.SetValue(data, manualBounds); // Manual
+
+        foreach (object slot in GetInputSlots(initialize))
+        {
+            if (!string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "bounds", StringComparison.Ordinal))
+                continue;
+            Type valueType = GetSlotValueType(slot);
+            object value = Activator.CreateInstance(valueType);
+            valueType.GetField("center").SetValue(value, center);
+            valueType.GetField("size").SetValue(value, size);
+            slot.GetType().GetProperty("value").SetValue(slot, value);
+        }
+
+        EditorUtility.SetDirty((UnityEngine.Object)data);
+    }
+
     private static IEnumerable GetInputSlots(object block)
     {
         return block.GetType().GetProperty("inputSlots", BindingFlags.Public | BindingFlags.Instance).GetValue(block) as IEnumerable;
+    }
+
+    private static IEnumerable GetOutputSlots(object block)
+    {
+        return block.GetType().GetProperty("outputSlots", BindingFlags.Public | BindingFlags.Instance).GetValue(block) as IEnumerable;
+    }
+
+    private static void AddImpactRippleSystem()
+    {
+        Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+        Type resourceExtensions = FindVfxEditorType(assemblies, "UnityEditor.VFX.VisualEffectResourceExtensions");
+        Type objectExtensions = FindVfxEditorType(assemblies, "UnityEditor.VFX.VisualEffectObjectExtensions");
+        Type blockBaseType = FindVfxEditorType(assemblies, "UnityEditor.VFX.VFXBlock");
+        Type contextBaseType = FindVfxEditorType(assemblies, "UnityEditor.VFX.VFXContext");
+        object visualEffectAsset = AssetDatabase.LoadAssetAtPath<VisualEffectAsset>(AssetPath);
+        object resource = objectExtensions?.GetMethod("GetResource", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            ?.Invoke(null, new[] { visualEffectAsset });
+        object graph = resourceExtensions?.GetMethod("GetOrCreateGraph", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            ?.Invoke(null, new[] { resource });
+        if (graph == null || blockBaseType == null || contextBaseType == null)
+            throw new InvalidOperationException("Could not access the VFX graph to create impact ripples.");
+
+        object[] contexts = GetChildren(graph).Cast<object>().Where(child => contextBaseType.IsInstanceOfType(child)).ToArray();
+        RemoveDuplicateImpactContexts(graph, contexts);
+        contexts = GetChildren(graph).Cast<object>().Where(child => contextBaseType.IsInstanceOfType(child)).ToArray();
+        object[] mainContexts = contexts.Where(child => !(GetContextLabel(child) ?? string.Empty).StartsWith("fountain-impact-", StringComparison.Ordinal)).ToArray();
+        object initialize = mainContexts.FirstOrDefault(child => child.GetType().Name == "VFXBasicInitialize");
+        object update = mainContexts.FirstOrDefault(child => child.GetType().Name == "VFXBasicUpdate");
+        object output = mainContexts.FirstOrDefault(child => child.GetType().Name.Contains("Output"));
+        if (initialize == null || update == null || output == null)
+            throw new InvalidOperationException("Could not find the fountain particle system contexts needed for impact ripples.");
+        ConfigureParticleBounds(initialize, new Vector3(0f, 3f, 0f), new Vector3(20f, 12f, 20f));
+
+        foreach (object oldEventContext in contexts.Where(child => (GetContextLabel(child) ?? string.Empty).EndsWith("-event", StringComparison.Ordinal)))
+            oldEventContext.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(oldEventContext, null);
+
+        object[] eventBlocks = EnsureGpuEventOnDieBlocks(update, blockBaseType, 2);
+        object[] bubble = EnsureParticleSystem(graph, contexts, initialize, update, output, "bubble", "ripple");
+        object[] spray = EnsureParticleSystem(graph, contexts, initialize, update, output, "spray", null);
+        object ringOutput = contexts.FirstOrDefault(child => GetContextLabel(child) == "fountain-impact-ring-output");
+        if (ringOutput == null)
+        {
+            object[] ring = EnsureParticleSystem(graph, contexts, initialize, update, output, "ring", null);
+            ring[1].GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(ring[1], null);
+            ring[0].GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(ring[0], null);
+            RemoveGraphChild(graph, ring[1]);
+            RemoveGraphChild(graph, ring[0]);
+            ringOutput = ring[2];
+        }
+        object rippleEvent = FindOrCreateGpuEventContext(graph, contexts,
+            "fountain-impact-ripple-event", "fountain-impact-bubble-event", "fountain-impact-surface-event");
+        object sprayEvent = FindOrCreateGpuEventContext(graph, contexts, "fountain-impact-spray-event");
+        ConnectGpuEventBlock(eventBlocks[0], rippleEvent);
+        ConnectGpuEventBlock(eventBlocks[1], sprayEvent);
+        EnsureContextLink(rippleEvent, bubble[0]);
+        EnsureContextLink(sprayEvent, spray[0]);
+        foreach (object obsoleteEvent in contexts.Where(child => child != rippleEvent && child != sprayEvent &&
+            (GetContextLabel(child) == "fountain-impact-ring-event" ||
+             GetContextLabel(child) == "fountain-impact-bubble-event" ||
+             GetContextLabel(child) == "fountain-impact-surface-event")))
+        {
+            foreach (object slot in GetInputSlots(obsoleteEvent).Cast<object>().Concat(GetOutputSlots(obsoleteEvent).Cast<object>()))
+                slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+            RemoveGraphChild(graph, obsoleteEvent);
+        }
+        EditorUtility.SetDirty((UnityEngine.Object)rippleEvent);
+        EditorUtility.SetDirty((UnityEngine.Object)sprayEvent);
+
+        ConfigureBubbleAndRingSystem(bubble, ringOutput, blockBaseType);
+        ConfigureImpactSystem(spray, blockBaseType, "spray", 0f);
+        ConfigurePerParticleSplashVelocity(graph, spray[0], blockBaseType);
+        MethodInfo addSprayBlock = spray[0].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
+        EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "size", 2,
+            new Vector3(0.068f, 0f, 0f), new Vector3(0.108f, 0f, 0f));
+        EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "texIndex", 2,
+            Vector3.zero, new Vector3(19f, 0f, 0f));
+        EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "lifetime", 2,
+            new Vector3(0.8f, 0f, 0f), new Vector3(1f, 0f, 0f));
+        MethodInfo addSprayUpdateBlock = spray[1].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
+        EnsureBlock("UnityEditor.VFX.Block.Gravity", spray[1], blockBaseType, addSprayUpdateBlock, gravity: true);
+        EnsureBlock("UnityEditor.VFX.Block.KillAABox", spray[1], blockBaseType, addSprayUpdateBlock,
+            gravity: false, killPlaneY: ImpactPlaneLocalY - 0.02f);
+
+        ConfigureParticleBounds(bubble[0], Vector3.zero, new Vector3(20f, 12f, 20f));
+        ConfigureParticleBounds(spray[0], Vector3.zero, new Vector3(20f, 12f, 20f));
+        EditorUtility.SetDirty((UnityEngine.Object)resource);
+        EditorUtility.SetDirty((UnityEngine.Object)graph);
+        Debug.Log("Built ring-only impact simulation and separate fountain splash system.");
+    }
+
+    private static void RemoveDuplicateImpactContexts(object graph, object[] contexts)
+    {
+        var seenLabels = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+        foreach (object context in contexts)
+        {
+            string label = GetContextLabel(context);
+            if (string.IsNullOrEmpty(label) || !label.StartsWith("fountain-impact-", StringComparison.Ordinal))
+                continue;
+            if (!seenLabels.Add(label))
+            {
+                context.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(context, null);
+                RemoveGraphChild(graph, context);
+            }
+        }
+    }
+
+    private static object[] EnsureGpuEventOnDieBlocks(object updateContext, Type blockBaseType, int requiredCount)
+    {
+        const string blockTypeName = "UnityEditor.VFX.Block.GPUEventOnDie";
+        Type blockType = blockBaseType.Assembly.GetType(blockTypeName);
+        var existingBlocks = (GetChildren(updateContext) ?? Enumerable.Empty<object>()).Cast<object>()
+            .Where(child => child.GetType().FullName == blockTypeName).ToList();
+        string[] labels = { "fountain-ripple-event-count", "fountain-spray-event-count" };
+        var blocks = new System.Collections.Generic.List<object>();
+        var remaining = new System.Collections.Generic.List<object>(existingBlocks);
+        for (int i = 0; i < requiredCount; i++)
+        {
+            object block = remaining.FirstOrDefault(candidate =>
+                string.Equals(((UnityEngine.Object)candidate).name, labels[i], StringComparison.Ordinal));
+            if (block == null)
+                block = remaining.FirstOrDefault(candidate => string.IsNullOrEmpty(((UnityEngine.Object)candidate).name));
+            if (block != null)
+                remaining.Remove(block);
+            blocks.Add(block);
+        }
+        MethodInfo addChild = updateContext.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
+        for (int i = 0; i < requiredCount; i++)
+        {
+            if (blocks[i] == null)
+            {
+                object block = ScriptableObject.CreateInstance(blockType);
+                blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
+                addChild.Invoke(updateContext, new object[] { block, -1, true });
+                blocks[i] = block;
+            }
+            ((UnityEngine.Object)blocks[i]).name = labels[i];
+        }
+        foreach (object extra in remaining)
+        {
+            foreach (object slot in GetOutputSlots(extra).Cast<object>())
+                slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+            RemoveGraphChild(updateContext, extra);
+        }
+
+        uint[] counts = { 12u, 12u };
+        for (int i = 0; i < requiredCount; i++)
+        {
+            object countSlot = GetInputSlots(blocks[i]).Cast<object>().FirstOrDefault(slot =>
+                string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "count", StringComparison.Ordinal));
+            if (countSlot == null || GetSlotValueType(countSlot) != typeof(uint))
+                throw new InvalidOperationException("GPU Event On Die has no uint count input.");
+            countSlot.GetType().GetProperty("value").SetValue(countSlot, counts[i]);
+        }
+        return blocks.ToArray();
+    }
+
+    private static object FindOrCreateGpuEventContext(object graph, object[] contexts, string label, params string[] oldLabels)
+    {
+        object context = contexts.FirstOrDefault(child => GetContextLabel(child) == label);
+        if (context == null)
+        {
+            foreach (string oldLabel in oldLabels)
+            {
+                context = contexts.FirstOrDefault(child => GetContextLabel(child) == oldLabel);
+                if (context != null)
+                    break;
+            }
+        }
+        if (context == null)
+        {
+            Type contextType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), "UnityEditor.VFX.VFXBasicGPUEvent");
+            context = ScriptableObject.CreateInstance(contextType);
+            graph.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(graph, new object[] { context, -1, false });
+        }
+        SetContextLabel(context, label);
+        return context;
+    }
+
+    private static object[] EnsureParticleSystem(object graph, object[] contexts, object sourceInitialize,
+        object sourceUpdate, object sourceOutput, string kind, string legacyKind)
+    {
+        string prefix = "fountain-impact-" + kind;
+        object init = contexts.FirstOrDefault(child => GetContextLabel(child) == prefix + "-init");
+        object update = contexts.FirstOrDefault(child => GetContextLabel(child) == prefix + "-update");
+        object output = contexts.FirstOrDefault(child => GetContextLabel(child) == prefix + "-output");
+        if (init == null && !string.IsNullOrEmpty(legacyKind))
+        {
+            string oldPrefix = "fountain-impact-" + legacyKind;
+            init = contexts.FirstOrDefault(child => GetContextLabel(child) == oldPrefix + "-init");
+            update = contexts.FirstOrDefault(child => GetContextLabel(child) == oldPrefix + "-update");
+            output = contexts.FirstOrDefault(child => GetContextLabel(child) == oldPrefix + "-output");
+        }
+        if (init == null || update == null || output == null)
+        {
+            if (init != null)
+                RemoveGraphChild(graph, init);
+            if (update != null)
+                RemoveGraphChild(graph, update);
+            object[] duplicates = DuplicateContexts(new[] { sourceInitialize, sourceUpdate, sourceOutput });
+            init = duplicates.FirstOrDefault(item => item.GetType().Name == "VFXBasicInitialize");
+            update = duplicates.FirstOrDefault(item => item.GetType().Name == "VFXBasicUpdate");
+            output = duplicates.FirstOrDefault(item => item.GetType() == sourceOutput.GetType());
+            if (init == null || update == null || output == null)
+                throw new InvalidOperationException("Unity could not duplicate the fountain impact particle contexts.");
+            foreach (object duplicate in duplicates.Where(IsContextModel))
+            {
+                duplicate.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(duplicate, null);
+                FindField(duplicate.GetType(), "m_Parent")?.SetValue(duplicate, null);
+                graph.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                    .Invoke(graph, new object[] { duplicate, -1, false });
+            }
+            init.GetType().GetMethod("SetDefaultData", BindingFlags.Public | BindingFlags.Instance)?.Invoke(init, new object[] { false });
+        }
+
+        SetContextLabel(init, prefix + "-init");
+        SetContextLabel(update, prefix + "-update");
+        SetContextLabel(output, prefix + "-output");
+        RemoveAllChildren(init);
+        RemoveAllChildren(update);
+        return new[] { init, update, output };
+    }
+
+    private static void RemoveGraphChild(object graph, object child)
+    {
+        MethodInfo removeChild = graph.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .FirstOrDefault(method => method.Name == "RemoveChild" && method.GetParameters().Length == 2);
+        if (removeChild == null)
+            throw new InvalidOperationException("Unity VFX Graph does not expose RemoveChild for repairing an incomplete particle system.");
+        removeChild.Invoke(graph, new object[] { child, false });
+    }
+
+    private static void ConfigureImpactSystem(object[] system, Type blockBaseType, string kind, float textureIndex)
+    {
+        object init = system[0];
+        object update = system[1];
+        object output = system[2];
+        AddSetAttribute(init, blockBaseType, "position", 0, null, source: true);
+        AddSetAttribute(init, blockBaseType, "position", 1, Vector3.zero);
+        AddSetAttribute(init, blockBaseType, "velocity", 0, Vector3.zero);
+        AddSetAttribute(init, blockBaseType, "size", 0, 0.16f);
+        AddSetAttribute(init, blockBaseType, "lifetime", 0, kind == "bubble" ? 0.08f : 0.24f);
+        AddSetAttribute(init, blockBaseType, "alpha", 0, 0.68f);
+        AddSetAttribute(init, blockBaseType, "texIndex", 0, textureIndex);
+        if (kind == "bubble")
+        {
+            AddCurveAttribute(update, blockBaseType, "alpha", "Multiply", new AnimationCurve(
+                new Keyframe(0f, 1f), new Keyframe(0.62f, 0.9f), new Keyframe(1f, 0f)));
+        }
+        else if (kind == "ring")
+        {
+            AddCurveAttribute(update, blockBaseType, "size", "Overwrite", new AnimationCurve(
+                new Keyframe(0f, 0.035f), new Keyframe(0.88f, 0.3f), new Keyframe(1f, 0.3f)));
+            AddCurveAttribute(update, blockBaseType, "alpha", "Multiply", new AnimationCurve(
+                new Keyframe(0f, 1f), new Keyframe(0.78f, 0.85f), new Keyframe(1f, 0f)));
+        }
+        else
+        {
+            AddCurveAttribute(update, blockBaseType, "alpha", "Multiply", new AnimationCurve(
+                new Keyframe(0f, 1f), new Keyframe(0.7f, 0.8f), new Keyframe(1f, 0f)));
+        }
+        AddFixedHorizontalOrientation(output, blockBaseType);
+        FieldInfo sortField = FindField(output.GetType(), "sort");
+        if (sortField?.FieldType.IsEnum == true)
+            sortField.SetValue(output, Enum.Parse(sortField.FieldType, "Off"));
+        ConfigureFlipbookLayout(output, 5f, 5f);
+        EnsureContextLink(init, update);
+        EnsureContextLink(update, output);
+        int capacity = kind == "bubble" ? 12800 : 51200;
+        ConfigureParticleCapacity(init, capacity);
+    }
+
+    private static void ConfigureBubbleAndRingSystem(object[] bubble, object ringOutput, Type blockBaseType)
+    {
+        object init = bubble[0];
+        object update = bubble[1];
+        object bubbleOutput = bubble[2];
+        AddSetAttribute(init, blockBaseType, "position", 0, null, source: true);
+        AddSetAttribute(init, blockBaseType, "position", 1, new Vector3(0f, 0.05f, 0f));
+        AddSetAttribute(init, blockBaseType, "velocity", 0, Vector3.zero);
+        AddSetAttribute(init, blockBaseType, "size", 0, 0.16f);
+        AddSetAttribute(init, blockBaseType, "lifetime", 0, 0.24f);
+        AddSetAttribute(init, blockBaseType, "alpha", 0, 0.25f);
+
+        ClearOutputBlocks(bubbleOutput, blockBaseType);
+        ClearOutputBlocks(ringOutput, blockBaseType);
+        AddSetAttribute(bubbleOutput, blockBaseType, "texIndex", 0, 20f);
+        AddCurveAttribute(bubbleOutput, blockBaseType, "size", "Overwrite", new AnimationCurve(
+            new Keyframe(0f, 0.2f), new Keyframe(1f, 0.2f)));
+        bubbleOutput.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(bubbleOutput, null);
+
+        SetContextTexture(ringOutput, AssetDatabase.LoadAssetAtPath<Texture2D>(RippleTexturePath));
+        AddSetAttribute(ringOutput, blockBaseType, "texIndex", 0, 0f);
+        AddCurveAttribute(ringOutput, blockBaseType, "size", "Overwrite", new AnimationCurve(
+            new Keyframe(0f, 0.08f), new Keyframe(0.88f, 0.8f), new Keyframe(1f, 0.8f)));
+        AddCurveAttribute(ringOutput, blockBaseType, "alpha", "Multiply", new AnimationCurve(
+            new Keyframe(0f, 1f), new Keyframe(0.78f, 0.85f), new Keyframe(1f, 0f)));
+
+        ConfigureImpactOutput(bubbleOutput, blockBaseType, horizontalPlane: false);
+        ConfigureImpactOutput(ringOutput, blockBaseType, horizontalPlane: true, flipbookColumns: 1f, flipbookRows: 1f);
+        EnsureContextLink(init, update);
+        EnsureContextLink(update, ringOutput);
+        ConfigureParticleCapacity(init, 51200);
+    }
+
+    private static void ClearOutputBlocks(object output, Type blockBaseType)
+    {
+        Type orientationType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.Orient");
+        foreach (object child in (GetChildren(output) ?? Enumerable.Empty<object>()).Cast<object>()
+            .Where(item => item.GetType() != orientationType).ToArray())
+            RemoveGraphChild(output, child);
+    }
+
+    private static void ConfigureImpactOutput(object output, Type blockBaseType, bool horizontalPlane,
+        float flipbookColumns = 5f, float flipbookRows = 5f)
+    {
+        if (horizontalPlane)
+        {
+            AddHorizontalPlaneOrientation(output, blockBaseType);
+            FieldInfo cullField = FindField(output.GetType(), "cullMode");
+            if (cullField?.FieldType.IsEnum == true)
+                cullField.SetValue(output, Enum.Parse(cullField.FieldType, "Off"));
+            FieldInfo zTestField = FindField(output.GetType(), "zTestMode");
+            if (zTestField?.FieldType.IsEnum == true)
+                zTestField.SetValue(output, Enum.Parse(zTestField.FieldType, "Always"));
+        }
+        else
+            AddFixedHorizontalOrientation(output, blockBaseType);
+        FieldInfo sortField = FindField(output.GetType(), "sort");
+        if (sortField?.FieldType.IsEnum == true)
+            sortField.SetValue(output, Enum.Parse(sortField.FieldType, "Off"));
+        ConfigureFlipbookLayout(output, flipbookColumns, flipbookRows);
+        EditorUtility.SetDirty((UnityEngine.Object)output);
+    }
+
+    private static void SetContextTexture(object context, Texture2D texture)
+    {
+        if (texture == null)
+            throw new InvalidOperationException("The dedicated fountain ripple texture is missing.");
+        object slot = GetInputSlots(context).Cast<object>().FirstOrDefault(candidate =>
+            string.Equals(candidate.GetType().GetProperty("name")?.GetValue(candidate) as string, "mainTexture", StringComparison.Ordinal));
+        if (slot == null || GetSlotValueType(slot) != typeof(Texture2D))
+            throw new InvalidOperationException("The fountain ripple output has no Texture2D mainTexture slot.");
+        slot.GetType().GetProperty("value").SetValue(slot, texture);
+    }
+
+    private static void ConfigureParticleCapacity(object initialize, int capacity)
+    {
+        object data = initialize.GetType().GetMethod("GetData", BindingFlags.Public | BindingFlags.Instance).Invoke(initialize, null);
+        FieldInfo capacityField = FindField(data.GetType(), "capacity");
+        if (capacityField == null || capacityField.FieldType != typeof(uint))
+            throw new InvalidOperationException("Could not set the fountain impact VFX particle capacity.");
+        capacityField.SetValue(data, (uint)capacity);
+        EditorUtility.SetDirty((UnityEngine.Object)data);
+    }
+
+    private static void ConnectGpuEventBlock(object eventBlock, object eventContext)
+    {
+        object eventOutput = GetOutputSlots(eventBlock).Cast<object>().FirstOrDefault(slot =>
+            string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "evt", StringComparison.Ordinal));
+        object eventInput = GetInputSlots(eventContext).Cast<object>().FirstOrDefault(slot =>
+            string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "evt", StringComparison.Ordinal));
+        eventOutput?.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(eventOutput, new object[] { true });
+        MethodInfo link = eventOutput?.GetType().GetMethod("Link", BindingFlags.Public | BindingFlags.Instance);
+        if (eventOutput == null || eventInput == null || link == null ||
+            !(bool)link.Invoke(eventOutput, new object[] { eventInput, false }))
+            throw new InvalidOperationException("Could not connect a particle death event to a fountain surface effect.");
+    }
+
+    private static object[] DuplicateContexts(object[] sourceContexts)
+    {
+        Type serializer = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(assembly => assembly.GetType("UnityEditor.VFX.VFXMemorySerializer"))
+            .FirstOrDefault(type => type != null);
+        MethodInfo duplicateMethod = serializer?.GetMethod("DuplicateObjects", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        if (duplicateMethod == null)
+            throw new InvalidOperationException("The installed VFX Graph does not expose its model duplication API.");
+
+        var dependencies = new System.Collections.Generic.HashSet<ScriptableObject>();
+        foreach (object context in sourceContexts)
+        {
+            dependencies.Add((ScriptableObject)context);
+            context.GetType().GetMethod("CollectDependencies", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(context, new object[] { dependencies, true });
+        }
+        return (object[])duplicateMethod.Invoke(null, new object[] { dependencies.ToArray() });
+    }
+
+    private static void RemoveAllChildren(object model)
+    {
+        model.GetType().GetMethod("RemoveAllChildren", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(model, new object[] { false });
+    }
+
+    private static void SetContextLabel(object context, string label)
+    {
+        context.GetType().GetProperty("label", BindingFlags.Public | BindingFlags.Instance)?.SetValue(context, label);
+    }
+
+    private static bool IsContextModel(object model)
+    {
+        for (Type type = model?.GetType(); type != null; type = type.BaseType)
+        {
+            if (type.Name == "VFXContext")
+                return true;
+        }
+        return false;
+    }
+
+    private static string GetContextLabel(object context)
+    {
+        return context.GetType().GetProperty("label", BindingFlags.Public | BindingFlags.Instance)?.GetValue(context) as string;
+    }
+
+    private static void EnsureContextLink(object from, object to)
+    {
+        IEnumerable outputs = from.GetType().GetProperty("outputContexts", BindingFlags.Public | BindingFlags.Instance).GetValue(from) as IEnumerable;
+        if (outputs == null || !outputs.Cast<object>().Contains(to))
+            from.GetType().GetMethod("LinkTo", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(from, new object[] { to, 0, 0 });
+    }
+
+    private static void AddSetAttribute(object context, Type blockBaseType, string attribute, int composition, object value, bool source = false)
+    {
+        Type blockType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.SetAttribute");
+        object block = ScriptableObject.CreateInstance(blockType);
+        FindField(blockType, "attribute").SetValue(block, attribute);
+        FieldInfo compositionField = FindField(blockType, "Composition");
+        compositionField.SetValue(block, Enum.ToObject(compositionField.FieldType, composition));
+        FieldInfo sourceField = FindField(blockType, "Source");
+        sourceField.SetValue(block, Enum.ToObject(sourceField.FieldType, source ? 1 : 0));
+        blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
+        if (!source)
+        {
+            object valueSlot = GetInputSlots(block).Cast<object>().FirstOrDefault(slot =>
+                string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string,
+                    char.ToUpperInvariant(attribute[0]) + attribute.Substring(1), StringComparison.Ordinal));
+            if (valueSlot == null)
+                throw new InvalidOperationException("VFX Set Attribute has no value slot for " + attribute + ".");
+            Type slotType = GetSlotValueType(valueSlot);
+            object slotValue = value;
+            if (slotType != value.GetType())
+            {
+                slotValue = Activator.CreateInstance(slotType);
+                FieldInfo componentField = FindField(slotType, "vector") ?? FindField(slotType, "direction") ?? FindField(slotType, "position");
+                if (componentField == null)
+                    throw new InvalidOperationException("Unsupported Set Attribute value type for " + attribute + ": " + slotType.FullName);
+                componentField.SetValue(slotValue, value);
+            }
+            valueSlot.GetType().GetProperty("value").SetValue(valueSlot, slotValue);
+        }
+        context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+            .Invoke(context, new object[] { block, -1, true });
+    }
+
+    private static void AddCurveAttribute(object context, Type blockBaseType, string attribute, string composition, AnimationCurve curve)
+    {
+        Type blockType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.AttributeFromCurve");
+        if (blockType == null)
+            throw new InvalidOperationException("Unity VFX Graph has no Attribute From Curve block.");
+
+        object block = ScriptableObject.CreateInstance(blockType);
+        FindField(blockType, "attribute").SetValue(block, attribute);
+        FindField(blockType, "Composition").SetValue(block,
+            Enum.Parse(FindField(blockType, "Composition").FieldType, composition));
+        FindField(blockType, "SampleMode").SetValue(block,
+            Enum.Parse(FindField(blockType, "SampleMode").FieldType, "OverLife"));
+        FindField(blockType, "Mode").SetValue(block,
+            Enum.Parse(FindField(blockType, "Mode").FieldType, "Uniform"));
+        blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
+        string slotName = char.ToUpperInvariant(attribute[0]) + attribute.Substring(1);
+        object curveSlot = GetInputSlots(block).Cast<object>().FirstOrDefault(slot =>
+            string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, slotName, StringComparison.Ordinal));
+        if (curveSlot == null || GetSlotValueType(curveSlot) != typeof(AnimationCurve))
+            throw new InvalidOperationException("VFX curve block has no AnimationCurve slot for " + attribute + ".");
+        curveSlot.GetType().GetProperty("value").SetValue(curveSlot, curve);
+        context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+            .Invoke(context, new object[] { block, -1, true });
+        EditorUtility.SetDirty((UnityEngine.Object)block);
+    }
+
+    private static void ConfigurePerParticleSplashVelocity(object graph, object initialize, Type blockBaseType)
+    {
+        object velocityBlock = (GetChildren(initialize) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(child => child.GetType().FullName == "UnityEditor.VFX.Block.SetAttribute" &&
+                string.Equals(FindField(child.GetType(), "attribute")?.GetValue(child) as string, "velocity", StringComparison.Ordinal));
+        if (velocityBlock == null)
+            throw new InvalidOperationException("The splash Initialize context has no velocity attribute block.");
+
+        FieldInfo randomField = FindField(velocityBlock.GetType(), "Random");
+        randomField.SetValue(velocityBlock, Enum.Parse(randomField.FieldType, "Off"));
+        velocityBlock.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(velocityBlock, new object[] { false });
+        object velocitySlot = GetInputSlots(velocityBlock).Cast<object>().FirstOrDefault(slot =>
+            string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "Velocity", StringComparison.Ordinal));
+        if (velocitySlot == null)
+            throw new InvalidOperationException("The splash velocity block has no Velocity input.");
+        velocitySlot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(velocitySlot, new object[] { true });
+
+        RemoveLabeledOperator(graph, "fountain-spray-direction-x");
+        RemoveLabeledOperator(graph, "fountain-spray-direction-z");
+        RemoveLabeledOperator(graph, "fountain-spray-normalize");
+        object azimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", "fountain-spray-azimuth");
+        object elevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", "fountain-spray-elevation");
+        object sinElevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Sine", "fountain-spray-sin-elevation");
+        object cosElevation = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Cosine", "fountain-spray-cos-elevation");
+        object cosAzimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Cosine", "fountain-spray-cos-azimuth");
+        object sinAzimuth = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Sine", "fountain-spray-sin-azimuth");
+        object directionX = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", "fountain-spray-direction-x");
+        object directionZ = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", "fountain-spray-direction-z");
+        object randomSpeed = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Random", "fountain-spray-speed");
+        object direction = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.AppendVector", "fountain-spray-direction");
+        object velocity = GetOrCreateLabeledOperator(graph, "UnityEditor.VFX.Operator.Multiply", "fountain-spray-velocity");
+
+        ConfigureParticleRandom(azimuth, 0f, 2f * Mathf.PI);
+        ConfigureParticleRandom(elevation, 0f, Mathf.PI * 0.25f);
+        ConfigureParticleRandom(randomSpeed, 1.75f, 3.5f);
+        ConfigureScalarOperator(directionX);
+        ConfigureScalarOperator(directionZ);
+        ConfigureThreeFloatAppend(direction);
+        ConfigureVectorByScalarMultiply(velocity);
+
+        LinkOperatorOutput(elevation, sinElevation, 0);
+        LinkOperatorOutput(elevation, cosElevation, 0);
+        LinkOperatorOutput(azimuth, cosAzimuth, 0);
+        LinkOperatorOutput(azimuth, sinAzimuth, 0);
+        LinkOperatorOutput(sinElevation, directionX, 0);
+        LinkOperatorOutput(cosAzimuth, directionX, 1);
+        LinkOperatorOutput(sinElevation, directionZ, 0);
+        LinkOperatorOutput(sinAzimuth, directionZ, 1);
+        LinkOperatorOutput(directionX, direction, 0);
+        LinkOperatorOutput(cosElevation, direction, 1);
+        LinkOperatorOutput(directionZ, direction, 2);
+        LinkOperatorOutput(direction, velocity, 0);
+        LinkOperatorOutput(randomSpeed, velocity, 1);
+        LinkOperatorOutput(velocity, velocityBlock, velocitySlot);
+
+        foreach (object node in new[] { azimuth, elevation, sinElevation, cosElevation, cosAzimuth, sinAzimuth,
+            directionX, directionZ, randomSpeed, direction, velocity, velocityBlock })
+            EditorUtility.SetDirty((UnityEngine.Object)node);
+    }
+
+    private static void RemoveLabeledOperator(object graph, string label)
+    {
+        object node = (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>().FirstOrDefault(child =>
+            GetContextLabel(child) == label || string.Equals(((UnityEngine.Object)child).name, label, StringComparison.Ordinal));
+        if (node == null)
+            return;
+        foreach (object slot in GetInputSlots(node).Cast<object>().Concat(GetOutputSlots(node).Cast<object>()))
+            slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+        RemoveGraphChild(graph, node);
+    }
+
+    private static object GetOrCreateLabeledOperator(object graph, string typeName, string label)
+    {
+        object[] nodes = (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>().ToArray();
+        object node = nodes.FirstOrDefault(child => GetContextLabel(child) == label ||
+            string.Equals(((UnityEngine.Object)child).name, label, StringComparison.Ordinal));
+        node ??= nodes.FirstOrDefault(child => child.GetType().FullName == typeName &&
+            string.IsNullOrEmpty(((UnityEngine.Object)child).name));
+        if (node == null)
+        {
+            Type nodeType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), typeName);
+            if (nodeType == null)
+                throw new InvalidOperationException("Could not find VFX operator " + typeName + ".");
+            node = ScriptableObject.CreateInstance(nodeType);
+            graph.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(graph, new object[] { node, -1, false });
+        }
+        ((UnityEngine.Object)node).name = label;
+        SetContextLabel(node, label);
+
+        foreach (object slot in GetInputSlots(node))
+            slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+        node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
+        return node;
+    }
+
+    private static void ConfigureParticleRandom(object node, float min, float max)
+    {
+        FieldInfo seedMode = FindField(node.GetType(), "seed");
+        seedMode.SetValue(node, Enum.Parse(seedMode.FieldType, "PerParticle"));
+        FindField(node.GetType(), "constant")?.SetValue(node, true);
+        node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
+        SetOperatorInputValue(node, "min", min);
+        SetOperatorInputValue(node, "max", max);
+    }
+
+    private static void ConfigureThreeFloatAppend(object node)
+    {
+        MethodInfo addOperand = node.GetType().GetMethod("AddOperand", new[] { typeof(Type) });
+        PropertyInfo operandCount = node.GetType().GetProperty("operandCount", BindingFlags.Public | BindingFlags.Instance);
+        while (Convert.ToInt32(operandCount.GetValue(node)) < 3)
+            addOperand.Invoke(node, new object[] { typeof(float) });
+        node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
+    }
+
+    private static void ConfigureSafeNormalize(object node)
+    {
+        FindField(node.GetType(), "safeNormalize")?.SetValue(node, true);
+        node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
+    }
+
+    private static void ConfigureVectorByScalarMultiply(object node)
+    {
+        MethodInfo setOperandType = node.GetType().GetMethod("SetOperandType", new[] { typeof(int), typeof(Type) });
+        setOperandType.Invoke(node, new object[] { 0, typeof(Vector3) });
+        setOperandType.Invoke(node, new object[] { 1, typeof(float) });
+        node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
+    }
+
+    private static void ConfigureScalarOperator(object node)
+    {
+        MethodInfo setOperandType = node.GetType().GetMethod("SetOperandType", new[] { typeof(int), typeof(Type) });
+        setOperandType.Invoke(node, new object[] { 0, typeof(float) });
+        setOperandType.Invoke(node, new object[] { 1, typeof(float) });
+        node.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(node, new object[] { false });
+    }
+
+    private static void SetOperatorInputValue(object node, string name, object value)
+    {
+        object slot = GetInputSlots(node).Cast<object>().FirstOrDefault(candidate =>
+            string.Equals(candidate.GetType().GetProperty("name")?.GetValue(candidate) as string, name, StringComparison.OrdinalIgnoreCase));
+        if (slot == null)
+            throw new InvalidOperationException("VFX operator has no input named " + name + ".");
+        slot.GetType().GetProperty("value").SetValue(slot, value);
+    }
+
+    private static void SetOperatorInputValue(object node, int index, object value)
+    {
+        object[] slots = GetInputSlots(node).Cast<object>().ToArray();
+        if (index >= slots.Length)
+            throw new InvalidOperationException("VFX vector operator has no input at index " + index + ".");
+        slots[index].GetType().GetProperty("value").SetValue(slots[index], value);
+    }
+
+    private static void LinkOperatorOutput(object source, object destination, int inputIndex)
+    {
+        object[] inputs = GetInputSlots(destination).Cast<object>().ToArray();
+        if (inputIndex >= inputs.Length)
+            throw new InvalidOperationException("VFX operator has no input at index " + inputIndex + ".");
+        LinkOperatorOutput(source, destination, inputs[inputIndex]);
+    }
+
+    private static void LinkOperatorOutput(object source, object destination, object inputSlot)
+    {
+        object outputSlot = GetOutputSlots(source).Cast<object>().FirstOrDefault();
+        MethodInfo link = inputSlot.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .FirstOrDefault(method => method.Name == "Link" && method.GetParameters().Length == 2 && method.GetParameters()[1].ParameterType == typeof(bool));
+        if (outputSlot == null || link == null || !(bool)link.Invoke(inputSlot, new[] { outputSlot, (object)true }))
+            throw new InvalidOperationException("Could not link the per-particle splash velocity graph.");
+    }
+
+    private static void AddFixedHorizontalOrientation(object output, Type blockBaseType)
+    {
+        Type orientType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.Orient");
+        object orient = (GetChildren(output) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(child => child.GetType() == orientType);
+        if (orient == null)
+        {
+            orient = ScriptableObject.CreateInstance(orientType);
+            orientType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(orient, new object[] { false });
+            output.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(output, new object[] { orient, -1, true });
+        }
+
+        FieldInfo modeField = FindField(orientType, "mode");
+        modeField.SetValue(orient, Enum.Parse(modeField.FieldType, "FixedAxis"));
+        orientType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(orient, new object[] { false });
+        object upSlot = GetInputSlots(orient).Cast<object>().FirstOrDefault(slot =>
+            string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "Up", StringComparison.Ordinal));
+        if (upSlot != null)
+        {
+            Type slotType = GetSlotValueType(upSlot);
+            object value = slotType == typeof(Vector3) ? (object)Vector3.up : Activator.CreateInstance(slotType);
+            FieldInfo direction = FindField(slotType, "direction");
+            if (direction != null)
+                direction.SetValue(value, Vector3.up);
+            upSlot.GetType().GetProperty("value").SetValue(upSlot, value);
+        }
+        EditorUtility.SetDirty((UnityEngine.Object)orient);
+    }
+
+    private static void AddHorizontalPlaneOrientation(object output, Type blockBaseType)
+    {
+        Type orientType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.Orient");
+        object orient = (GetChildren(output) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(child => child.GetType() == orientType);
+        if (orient == null)
+        {
+            orient = ScriptableObject.CreateInstance(orientType);
+            orientType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(orient, new object[] { false });
+            output.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(output, new object[] { orient, -1, true });
+        }
+
+        FieldInfo modeField = FindField(orientType, "mode");
+        modeField.SetValue(orient, Enum.Parse(modeField.FieldType, "Advanced"));
+        FieldInfo axesField = FindField(orientType, "axes");
+        axesField.SetValue(orient, Enum.Parse(axesField.FieldType, "XY"));
+        orientType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(orient, new object[] { false });
+        SetOrientationVector(orient, "AxisX", Vector3.right);
+        // right x back points upward in Unity coordinates, so the ripple quad's
+        // front face points toward the camera above the water surface.
+        SetOrientationVector(orient, "AxisY", Vector3.back);
+        EditorUtility.SetDirty((UnityEngine.Object)orient);
+    }
+
+    private static void SetOrientationVector(object orient, string name, Vector3 direction)
+    {
+        object slot = GetInputSlots(orient).Cast<object>().FirstOrDefault(candidate =>
+            string.Equals(candidate.GetType().GetProperty("name")?.GetValue(candidate) as string, name, StringComparison.Ordinal));
+        if (slot == null)
+            throw new InvalidOperationException("Horizontal ring orientation has no " + name + " slot.");
+        Type slotType = GetSlotValueType(slot);
+        object value = slotType == typeof(Vector3) ? (object)direction : Activator.CreateInstance(slotType);
+        FieldInfo directionField = FindField(slotType, "direction");
+        if (directionField != null)
+            directionField.SetValue(value, direction);
+        slot.GetType().GetProperty("value").SetValue(slot, value);
+    }
+
+    private static void ConfigureFlipbookLayout(object context, float columns, float rows)
+    {
+        FieldInfo uvMode = FindField(context.GetType(), "uvMode");
+        if (uvMode == null || !uvMode.FieldType.IsEnum || Convert.ToInt32(uvMode.GetValue(context)) != 1)
+            return;
+        context.GetType().GetMethod("ResyncSlots", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            ?.Invoke(context, new object[] { false });
+        foreach (object slot in GetInputSlots(context))
+        {
+            if (string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "flipBookSize", StringComparison.Ordinal))
+                slot.GetType().GetProperty("value").SetValue(slot, new Vector2(columns, rows));
+        }
     }
 
     private static IEnumerable GetChildren(object model)
@@ -535,7 +1444,7 @@ public static class FountainVfxBundleBuilder
             graphText = ReplaceSerializedValue(graphText, "m_SerializableObject: 90", "m_SerializableObject: 1440");
         graphText = graphText.Replace("m_SerializableObject: 360", "m_SerializableObject: 1440")
             .Replace("m_SerializableObject: 720", "m_SerializableObject: 1440")
-            .Replace("capacity: 512", "capacity: 2048")
+            .Replace("m_SerializableObject: 180", "m_SerializableObject: 1440")
             .Replace("m_SerializableObject: 1.8", "m_SerializableObject: 2.1")
             .Replace("m_SerializableObject: 2.2", "m_SerializableObject: 3.6")
             .Replace("\"x\":-0.65,\"y\":4.0,\"z\":-0.65", "\"x\":-0.6,\"y\":9.8,\"z\":-0.6")
@@ -551,6 +1460,9 @@ public static class FountainVfxBundleBuilder
             .Replace("  zTestMode: 0\r\n", "  zTestMode: 3\r\n")
             .Replace("  zTestMode: 7\r\n", "  zTestMode: 3\r\n")
             .Replace("  sortingPriority: 0\r\n", "  sortingPriority: 50\r\n");
+        graphText = Regex.Replace(graphText,
+            @"(?m)^(\s*capacity:\s*)(128|512|1024|2048)(\s*)$",
+            match => match.Groups[1].Value + (int.Parse(match.Groups[2].Value) * 100) + match.Groups[3].Value);
         File.WriteAllText(AssetPath, graphText);
 
         AssetDatabase.ImportAsset(AssetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);

@@ -38,9 +38,10 @@ namespace AutomaticTextureReplacer
                 "ReplacementSolutions",
                 Settings,
                 new ReplacementSolutionsSettings(this));
-            if (Math.Abs(Settings.FountainWaterVfxPositionY - 0.75f) < 0.001f)
+            if (Math.Abs(Settings.FountainWaterVfxPositionY - 0.75f) < 0.001f ||
+                Math.Abs(Settings.FountainWaterVfxPositionY - 0.5f) < 0.001f)
             {
-                Settings.FountainWaterVfxPositionY = 0.5f;
+                Settings.FountainWaterVfxPositionY = 0.51f;
                 Settings.ApplyAndSave();
             }
             if (Settings.AlsoNewBuildings)

@@ -44,8 +44,8 @@ namespace AutomaticTextureReplacer
         public float FountainWaterVfxPositionX { get; set; }
 
         [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -5f, max = 12f, step = 0.25f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxPositionY { get; set; } = 0.5f;
+        [SettingsUISlider(min = -5f, max = 12f, step = 0.01f, unit = "floatSingleFraction")]
+        public float FountainWaterVfxPositionY { get; set; } = 0.51f;
 
         [SettingsUISection("Fountain water")]
         [SettingsUISlider(min = -5f, max = 5f, step = 0.05f, unit = "floatSingleFraction")]
@@ -223,7 +223,7 @@ namespace AutomaticTextureReplacer
             ShowSurfaceBaseColorSettings = false;
             FountainWaterVfxInject = true;
             FountainWaterVfxPositionX = 0f;
-            FountainWaterVfxPositionY = 0.5f;
+            FountainWaterVfxPositionY = 0.51f;
             FountainWaterVfxPositionZ = 0f;
             FountainWaterVfxRotationX = 0f;
             FountainWaterVfxRotationY = 0f;
