@@ -1,0 +1,7 @@
+Library/
+Logs/
+UserSettings/
+Temp/
+Obj/
+BuildOutput/
+build.log

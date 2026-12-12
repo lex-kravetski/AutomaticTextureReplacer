@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "com.unity.modules.assetbundle": "1.0.0",
+    "com.unity.render-pipelines.high-definition": "14.0.12",
+    "com.unity.visualeffectgraph": "14.0.12",
+    "com.unity.modules.physics": "1.0.0"
+  }
+}

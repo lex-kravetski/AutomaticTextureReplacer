@@ -25,6 +25,7 @@
 		<Reference Include="Unity.InputSystem"><Private>false</Private></Reference>
 		<Reference Include="UnityEngine.CoreModule"><Private>false</Private></Reference>
 		<Reference Include="UnityEngine.AssetBundleModule"><Private>false</Private></Reference>
+		<Reference Include="UnityEngine.VFXModule"><Private>false</Private></Reference>
 		<Reference Include="UnityEngine.JSONSerializeModule"><Private>false</Private></Reference>
 		<Reference Include="UnityEngine.ImageConversionModule"><Private>false</Private></Reference>
 		<Reference Include="Unity.Burst"><Private>false</Private></Reference>
@@ -56,6 +57,13 @@
 			<ReplacementSolutionsShaderFiles Include="$(MSBuildProjectDirectory)\Shaders\**\*.*" />
 		</ItemGroup>
 		<Copy SourceFiles="@(ReplacementSolutionsShaderFiles)" DestinationFiles="@(ReplacementSolutionsShaderFiles->'$(DeployDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
+	</Target>
+
+	<Target Name="ReplacementSolutionsDeployFountainVfx" AfterTargets="DeployWIP">
+		<ItemGroup>
+			<ReplacementSolutionsFountainVfx Include="$(MSBuildProjectDirectory)\Assets\fountainwaterjet" Condition="Exists('$(MSBuildProjectDirectory)\Assets\fountainwaterjet')" />
+		</ItemGroup>
+		<Copy SourceFiles="@(ReplacementSolutionsFountainVfx)" DestinationFiles="@(ReplacementSolutionsFountainVfx->'$(DeployDir)\%(Filename)%(Extension)')" />
 	</Target>
 
 </Project>

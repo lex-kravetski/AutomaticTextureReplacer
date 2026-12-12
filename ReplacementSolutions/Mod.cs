@@ -38,6 +38,11 @@ namespace AutomaticTextureReplacer
                 "ReplacementSolutions",
                 Settings,
                 new ReplacementSolutionsSettings(this));
+            if (Math.Abs(Settings.FountainWaterVfxPositionY - 0.75f) < 0.001f)
+            {
+                Settings.FountainWaterVfxPositionY = 0.5f;
+                Settings.ApplyAndSave();
+            }
             if (Settings.AlsoNewBuildings)
             {
                 // Older saves had one switch for both tabs. Preserve that choice
@@ -78,6 +83,7 @@ namespace AutomaticTextureReplacer
             updateSystem.UpdateAfter<RoadTransitionCompositionLaneAfterSystem, LaneSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadTransitionCompositionLaneAfterSystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementVisibilitySystem, PreCullingSystem>(SystemUpdatePhase.PreCulling);
+            updateSystem.UpdateAt<LargeFountainWaterVfxSystem>(SystemUpdatePhase.PreCulling);
             updateSystem.UpdateBefore<RoadReplacementSystem, PrefabInitializeSystem>(SystemUpdatePhase.PrefabUpdate);
             updateSystem.UpdateBefore<NewBuildingSurfaceReplacementSystem, GenerateAreasSystem>(SystemUpdatePhase.Modification1);
         }
@@ -92,7 +98,7 @@ namespace AutomaticTextureReplacer
             }
         }
 
-        private static string GetAssemblyDirectory()
+        internal static string GetAssemblyDirectory()
         {
             string assemblyName = Assembly.GetExecutingAssembly().FullName;
             ExecutableAsset modAsset = AssetDatabase.global.GetAsset(
