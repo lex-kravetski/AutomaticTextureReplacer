@@ -92,20 +92,23 @@ public static class FountainVfxBundleBuilder
                 int spriteIndex = row * columns + column;
                 float u = ((x % tileSize) + 0.5f) * 2f / tileSize - 1f;
                 float v = ((y % tileSize) + 0.5f) * 2f / tileSize - 1f;
-                float distance = SplashDistance(u, v, sprites[spriteIndex]);
+                float distance = SplashDistance(u, v, sprites[spriteIndex], out Vector2 surfaceNormal);
                 float edgeBlend = Mathf.InverseLerp(-0.025f, 0.035f, distance);
                 float body = 1f - Mathf.SmoothStep(0f, 1f, edgeBlend);
-                float rim = Mathf.Exp(-(distance * distance) / 0.0014f);
+                float rim = Mathf.Exp(-(distance * distance) / 0.0009f);
                 float glintX = Mathf.Sin((spriteIndex + 1) * 2.31f) * 0.32f;
                 float glintY = Mathf.Cos((spriteIndex + 1) * 1.73f) * 0.36f;
-                float highlight = Mathf.Exp(-(((u - glintX) * (u - glintX)) / 0.012f + ((v - glintY) * (v - glintY)) / 0.11f) * 2f);
-                float secondaryGlint = Mathf.Exp(-(((u + glintX * 0.8f) * (u + glintX * 0.8f)) / 0.01f + ((v + glintY * 0.65f) * (v + glintY * 0.65f)) / 0.025f) * 2f);
-                float specular = Mathf.Clamp01(Mathf.Max(highlight, secondaryGlint) + rim * 0.72f);
+                float highlight = Mathf.Exp(-(((u - glintX) * (u - glintX)) / 0.012f + ((v - glintY) * (v - glintY)) / 0.11f) * 2f) * body;
+                float secondaryGlint = Mathf.Exp(-(((u + glintX * 0.8f) * (u + glintX * 0.8f)) / 0.01f + ((v + glintY * 0.65f) * (v + glintY * 0.65f)) / 0.025f) * 2f) * body;
+                float diffuse = 0.55f + 0.43f * Mathf.Clamp01(Vector2.Dot(surfaceNormal, new Vector2(-0.45f, 0.9f)));
+                float specular = Mathf.Clamp01(Mathf.Max(highlight, secondaryGlint * 0.72f) + rim * 0.28f);
+                Color waterBody = new Color(0.72f, 0.82f, 0.9f, 1f) * diffuse;
+                Color waterHighlight = new Color(0.92f, 0.97f, 1f, 1f);
                 pixels[y * width + x] = new Color(
-                    Mathf.Lerp(0.62f, 1f, specular),
-                    Mathf.Lerp(0.78f, 1f, specular),
-                    Mathf.Lerp(0.86f, 1f, specular),
-                    Mathf.Clamp01(body * 0.72f + rim * 0.3f + highlight * 0.94f + secondaryGlint * 0.82f));
+                    Mathf.Lerp(waterBody.r, waterHighlight.r, specular),
+                    Mathf.Lerp(waterBody.g, waterHighlight.g, specular),
+                    Mathf.Lerp(waterBody.b, waterHighlight.b, specular),
+                    Mathf.Clamp01(body * 0.5f + rim * 0.16f + highlight * 0.68f + secondaryGlint * 0.48f));
             }
         }
 
@@ -172,15 +175,40 @@ public static class FountainVfxBundleBuilder
         return segments.ToArray();
     }
 
-    private static float SplashDistance(float x, float y, SplashSegment[] segments)
+    private static float SplashDistance(float x, float y, SplashSegment[] segments, out Vector2 surfaceNormal)
     {
         float distance = float.MaxValue;
+        surfaceNormal = Vector2.up;
+        Vector2 normalSum = Vector2.zero;
+        float normalWeightSum = 0f;
         foreach (SplashSegment segment in segments)
-            distance = Mathf.Min(distance, DistanceToSegment(x, y, segment));
+        {
+            float candidateDistance = DistanceToSegment(x, y, segment, out Vector2 candidateNormal);
+            if (candidateDistance < distance)
+            {
+                if (distance < float.MaxValue)
+                {
+                    float rescale = Mathf.Exp((candidateDistance - distance) * 6f);
+                    normalSum *= rescale;
+                    normalWeightSum *= rescale;
+                }
+                distance = candidateDistance;
+                normalSum += candidateNormal;
+                normalWeightSum += 1f;
+            }
+            else
+            {
+                float weight = Mathf.Exp((distance - candidateDistance) * 6f);
+                normalSum += candidateNormal * weight;
+                normalWeightSum += weight;
+            }
+        }
+        if (normalWeightSum > 1e-5f && normalSum.sqrMagnitude > 1e-5f)
+            surfaceNormal = normalSum.normalized;
         return distance;
     }
 
-    private static float DistanceToSegment(float x, float y, SplashSegment segment)
+    private static float DistanceToSegment(float x, float y, SplashSegment segment, out Vector2 surfaceNormal)
     {
         float dx = segment.end.x - segment.start.x;
         float dy = segment.end.y - segment.start.y;
@@ -188,7 +216,11 @@ public static class FountainVfxBundleBuilder
         float t = Mathf.Clamp01(((x - segment.start.x) * dx + (y - segment.start.y) * dy) / lengthSquared);
         float offsetX = x - (segment.start.x + t * dx);
         float offsetY = y - (segment.start.y + t * dy);
-        return Mathf.Sqrt(offsetX * offsetX + offsetY * offsetY) - segment.radius;
+        float distanceToCenter = Mathf.Sqrt(offsetX * offsetX + offsetY * offsetY);
+        surfaceNormal = distanceToCenter > 1e-5f
+            ? new Vector2(offsetX / distanceToCenter, offsetY / distanceToCenter)
+            : Vector2.up;
+        return distanceToCenter - segment.radius;
     }
 
     private static void ReplaceParticleTextureReference()
@@ -337,18 +369,26 @@ public static class FountainVfxBundleBuilder
     private static void EnsureRandomAttribute(object context, Type blockBaseType, MethodInfo addChild, string attribute, int randomMode, Vector3 min, Vector3 max)
     {
         IEnumerable children = GetChildren(context);
-        object block = children?.Cast<object>().FirstOrDefault(child => child.GetType().FullName == "UnityEditor.VFX.Block.SetAttribute" &&
-            string.Equals((string)child.GetType().GetField("attribute")?.GetValue(child), attribute, StringComparison.Ordinal));
+        object block = children?.Cast<object>().FirstOrDefault(child =>
+        {
+            if (child.GetType().FullName != "UnityEditor.VFX.Block.SetAttribute")
+                return false;
+            string existingAttribute = FindField(child.GetType(), "attribute")?.GetValue(child) as string;
+            return string.Equals(existingAttribute, attribute, StringComparison.Ordinal) ||
+                (attribute == "angularVelocityZ" && existingAttribute == "angularVelocity");
+        });
         bool created = block == null;
         if (created)
         {
             Type blockType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.SetAttribute");
             block = ScriptableObject.CreateInstance(blockType);
-            blockType.GetField("attribute").SetValue(block, attribute);
-            FieldInfo randomField = blockType.GetField("Random");
-            randomField.SetValue(block, Enum.ToObject(randomField.FieldType, randomMode));
+            FindField(blockType, "attribute").SetValue(block, attribute);
             blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
         }
+
+        FieldInfo randomField = FindField(block.GetType(), "Random");
+        if (randomField != null && randomField.FieldType.IsEnum)
+            randomField.SetValue(block, Enum.ToObject(randomField.FieldType, randomMode));
 
         foreach (object slot in GetInputSlots(block))
         {
@@ -370,6 +410,7 @@ public static class FountainVfxBundleBuilder
             }
             slot.GetType().GetProperty("value").SetValue(slot, value);
         }
+        EditorUtility.SetDirty((UnityEngine.Object)block);
 
         if (created)
         {
@@ -476,10 +517,16 @@ public static class FountainVfxBundleBuilder
         if (graphText.Contains("\"value\":0.036,"))
             graphText = ReplaceSerializedValue(graphText, "\"value\":0.036,", "\"value\":0.144,");
         graphText = graphText.Replace("\"value\":0.15,", "\"value\":0.6,");
-        const string nearWhiteWaterColor = "\"r\":0.98,\"g\":0.995,\"b\":1.0,\"a\":1.0";
-        graphText = graphText.Contains("\"r\":0.82,\"g\":0.94,\"b\":1.0,\"a\":0.72")
-            ? ReplaceSerializedValue(graphText, "\"r\":0.82,\"g\":0.94,\"b\":1.0,\"a\":0.72", nearWhiteWaterColor)
-            : ReplaceSerializedValue(graphText, "\"r\":0.9,\"g\":0.98,\"b\":1.0,\"a\":1.0", nearWhiteWaterColor);
+        const string oldWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.98,\"g\":0.995,\"b\":1.0,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":1.0,\"g\":1.0,\"b\":1.0,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.98,\"time\":0.10000763088464737},{\"alpha\":0.94,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
+        const string templateWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":1.0,\"g\":1.0,\"b\":1.0,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":1.0,\"g\":1.0,\"b\":1.0,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":1.0,\"time\":0.10000763088464737},{\"alpha\":1.0,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
+        const string previousWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.76,\"g\":0.86,\"b\":0.92,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":0.88,\"g\":0.94,\"b\":0.98,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.7,\"time\":0.10000763088464737},{\"alpha\":0.58,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
+        const string shadedWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.84,\"g\":0.92,\"b\":0.96,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":0.9,\"g\":0.95,\"b\":0.98,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.7,\"time\":0.10000763088464737},{\"alpha\":0.58,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
+        if (graphText.Contains(previousWaterGradient))
+            graphText = graphText.Replace(previousWaterGradient, shadedWaterGradient);
+        else if (graphText.Contains(templateWaterGradient))
+            graphText = graphText.Replace(templateWaterGradient, shadedWaterGradient);
+        else
+            graphText = ReplaceSerializedValue(graphText, oldWaterGradient, shadedWaterGradient);
         if (graphText.Contains("m_SerializableObject: 90"))
             graphText = ReplaceSerializedValue(graphText, "m_SerializableObject: 90", "m_SerializableObject: 1440");
         graphText = graphText.Replace("m_SerializableObject: 360", "m_SerializableObject: 1440")
@@ -500,10 +547,6 @@ public static class FountainVfxBundleBuilder
             .Replace("  zTestMode: 0\r\n", "  zTestMode: 3\r\n")
             .Replace("  zTestMode: 7\r\n", "  zTestMode: 3\r\n")
             .Replace("  sortingPriority: 0\r\n", "  sortingPriority: 50\r\n");
-        graphText = ReplaceSerializedValue(graphText,
-                "\"alpha\":0.75,\"time\":0.10000763088464737",
-                "\"alpha\":0.98,\"time\":0.10000763088464737")
-            .Replace("\"alpha\":0.65,\"time\":0.800000011920929", "\"alpha\":0.94,\"time\":0.800000011920929");
         File.WriteAllText(AssetPath, graphText);
 
         AssetDatabase.ImportAsset(AssetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
