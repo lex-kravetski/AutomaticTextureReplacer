@@ -1330,9 +1330,8 @@ namespace AutomaticTextureReplacer
             {
                 BuildAreaCatalog(prefabSystem);
             }
-            catch (Exception exception)
+            catch (Exception)
             {
-                Mod.Log.Error(exception, "Area catalog build failed (surface catalog unaffected)");
                 m_AreaCatalogIndustryCount = 0;
                 m_AreaCatalogBuildTask = Task.Run(() => JSON.Dump(new List<Dictionary<string, string>>()));
             }

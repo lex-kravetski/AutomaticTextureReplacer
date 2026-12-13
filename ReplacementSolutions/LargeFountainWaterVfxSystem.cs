@@ -12,6 +12,7 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.Rendering.HighDefinition;
 using UnityEngine.VFX;
 
 namespace AutomaticTextureReplacer
@@ -27,9 +28,8 @@ namespace AutomaticTextureReplacer
         private const string GraphAssetName = "assets/effects/fountainwaterjet.vfx";
         private const float LodDistance = 300f;
         private const int FountainDiscoveryIntervalFrames = 120;
-        private const float JetParticleSpawnRate = 2880f;
-        private const float ParticleTelemetryIntervalSeconds = 10f;
-        private const int SprayParticlesPerGpuDeathEvent = 12;
+        private const float TreeWindAccelerationScale = 0.18f;
+        private const string WindAccelerationProperty = "FountainWindAcceleration";
 
         private EntityQuery m_PrefabQuery;
         private EntityQuery m_ExistingObjectQuery;
@@ -39,27 +39,13 @@ namespace AutomaticTextureReplacer
         private Entity m_FountainEntity;
         private AssetBundle m_EffectBundle;
         private VisualEffectAsset m_EffectAsset;
-        private bool m_MissingTargetLogged;
-        private bool m_MissingBundleLogged;
         private bool m_EffectLoadAttempted;
         private bool m_LastInjectEnabled;
-        private bool m_RuntimeStateLogged;
-        private int m_RuntimeStateFrames;
         private int m_FountainDiscoveryCooldown;
-        private bool m_InitialFountainScanLogged;
         private int m_SearchCooldown;
         private readonly Dictionary<Entity, VisualEffect> m_FountainEffects = new Dictionary<Entity, VisualEffect>();
-        private readonly Dictionary<Entity, ParticleTelemetry> m_ParticleTelemetry = new Dictionary<Entity, ParticleTelemetry>();
         private readonly HashSet<Entity> m_FountainPrefabEntities = new HashSet<Entity>();
         private readonly List<Entity> m_EntitiesToRemove = new List<Entity>();
-
-        private struct ParticleTelemetry
-        {
-            public float ElapsedSeconds;
-            public float EstimatedJetBirths;
-            public int PreviousAliveParticles;
-            public bool HasAliveSample;
-        }
 
         private static bool InjectEnabled => Mod.Settings?.FountainWaterVfxInject ?? true;
         private static float PositionX => Mod.Settings?.FountainWaterVfxPositionX ?? 0f;
@@ -109,7 +95,6 @@ namespace AutomaticTextureReplacer
             {
                 m_LastInjectEnabled = true;
                 m_FountainDiscoveryCooldown = 0;
-                m_InitialFountainScanLogged = false;
             }
 
             if (!m_EffectLoadAttempted && !TryLoadEffectAsset())
@@ -135,17 +120,8 @@ namespace AutomaticTextureReplacer
             // fountain needs discovery.
             if (m_FountainDiscoveryCooldown <= 0)
             {
-                int attached = DiscoverFountains(m_ExistingObjectQuery, out int matchingPrefabs);
+                DiscoverFountains(m_ExistingObjectQuery);
                 m_FountainDiscoveryCooldown = FountainDiscoveryIntervalFrames;
-                if (!m_InitialFountainScanLogged || attached > 0)
-                {
-                    Mod.Log.InfoFormat(
-                        "Fountain discovery scan: objects={0}, matching new fountains={1}, effects attached={2}",
-                        m_ExistingObjectQuery.CalculateEntityCount(),
-                        matchingPrefabs,
-                        attached);
-                    m_InitialFountainScanLogged = true;
-                }
             }
             else
             {
@@ -170,19 +146,7 @@ namespace AutomaticTextureReplacer
             }
 
             if (m_EffectAsset != null)
-            {
-                Mod.Log.InfoFormat("Loaded custom fountain VFX Graph from '{0}'", bundlePath);
                 return true;
-            }
-
-            if (!m_MissingBundleLogged)
-            {
-                m_MissingBundleLogged = true;
-                Mod.Log.ErrorFormat(
-                    "Custom fountain VFX Graph could not be loaded from '{0}' (bundle present={1})",
-                    bundlePath ?? "<mod assembly path unavailable>",
-                    !string.IsNullOrEmpty(bundlePath) && File.Exists(bundlePath));
-            }
 
             return false;
         }
@@ -214,26 +178,17 @@ namespace AutomaticTextureReplacer
             if (firstFountainEntity != Entity.Null)
             {
                 m_FountainEntity = firstFountainEntity;
-                Mod.Log.InfoFormat("Custom water jet is enabled for built-in prop '{0}'", FountainName);
                 return true;
-            }
-
-            if (!m_MissingTargetLogged)
-            {
-                m_MissingTargetLogged = true;
-                Mod.Log.WarnFormat("Custom fountain VFX is waiting for built-in prop '{0}'", FountainName);
             }
 
             return false;
         }
 
-        private int DiscoverFountains(EntityQuery query, out int matchingPrefabs)
+        private void DiscoverFountains(EntityQuery query)
         {
-            matchingPrefabs = 0;
             if (query.IsEmptyIgnoreFilter)
-                return 0;
+                return;
 
-            int attached = 0;
             using (NativeArray<Entity> entities = query.ToEntityArray(Allocator.Temp))
             {
                 foreach (Entity entity in entities)
@@ -246,7 +201,6 @@ namespace AutomaticTextureReplacer
                     Entity prefabEntity = EntityManager.GetComponentData<PrefabRef>(entity).m_Prefab;
                     if (!m_FountainPrefabEntities.Contains(prefabEntity))
                         continue;
-                    matchingPrefabs++;
 
                     GameObject effectObject = new GameObject("Large Fountain Water Jet")
                     {
@@ -258,12 +212,8 @@ namespace AutomaticTextureReplacer
                     effect.Play();
                     effect.playRate = 0f;
                     m_FountainEffects.Add(entity, effect);
-                    m_ParticleTelemetry[entity] = default;
-                    attached++;
                 }
             }
-
-            return attached;
         }
 
         private void UpdateFountainEffects()
@@ -271,6 +221,13 @@ namespace AutomaticTextureReplacer
             Camera mainCamera = Camera.main;
             Vector3 cameraPosition = mainCamera == null ? Vector3.zero : mainCamera.transform.position;
             bool canCullByDistance = mainCamera != null;
+            WindVolumeComponent windVolume = null;
+            if (mainCamera != null)
+            {
+                HDCamera hdCamera = HDCamera.GetOrCreate(mainCamera);
+                windVolume = hdCamera?.volumeStack?.GetComponent<WindVolumeComponent>();
+            }
+            Vector3 worldWindAcceleration = GetTreeWindAcceleration(windVolume, UnityEngine.Time.time);
             float deltaTime = World.Time.DeltaTime;
             bool simulationPaused = m_SimulationSystem.selectedSpeed <= 0f;
             float gamePlayRate = simulationPaused
@@ -289,7 +246,6 @@ namespace AutomaticTextureReplacer
                     if (effect != null)
                         UnityEngine.Object.Destroy(effect.gameObject);
                     m_EntitiesToRemove.Add(entity);
-                    m_ParticleTelemetry.Remove(entity);
                     continue;
                 }
 
@@ -301,6 +257,7 @@ namespace AutomaticTextureReplacer
                 UnityEngine.Transform effectTransform = effect.transform;
                 effectTransform.SetPositionAndRotation(worldPosition, worldRotation);
                 effectTransform.localScale = new Vector3(JetSpread, JetHeight, JetSpread);
+                UpdateFountainWindInput(effect, worldRotation, worldWindAcceleration);
 
                 bool withinLod = !canCullByDistance ||
                     Vector3.Distance(cameraPosition, worldPosition) <= LodDistance;
@@ -310,57 +267,48 @@ namespace AutomaticTextureReplacer
                 if (withinLod)
                 {
                     effect.playRate = gamePlayRate * JetIntensity;
-
-                    ParticleTelemetry telemetry = m_ParticleTelemetry.TryGetValue(entity, out ParticleTelemetry current)
-                        ? current
-                        : default;
-                    float frameSeconds = Mathf.Max(0f, UnityEngine.Time.unscaledDeltaTime);
-                    telemetry.ElapsedSeconds += frameSeconds;
-                    telemetry.EstimatedJetBirths += JetParticleSpawnRate * Mathf.Max(0f, effect.playRate) * frameSeconds;
-
-                    if (telemetry.ElapsedSeconds >= ParticleTelemetryIntervalSeconds)
-                    {
-                        // aliveParticleCount is sampled only once per telemetry window. It is
-                        // the VFX Graph-wide total (jet, ripples, and spray), not a per-system count.
-                        int aliveParticles = effect.aliveParticleCount;
-                        int aliveDelta = telemetry.HasAliveSample
-                            ? aliveParticles - telemetry.PreviousAliveParticles
-                            : aliveParticles;
-                        float expectedSpraysIfEveryJetParticleDies = telemetry.EstimatedJetBirths * SprayParticlesPerGpuDeathEvent;
-
-                        Mod.Log.InfoFormat(
-                            "Fountain particle telemetry (10s window): entity={0}, jetBirthsEstimate={1}, aliveAllSystems={2}, aliveDelta={3}, expectedSpraysIfAllEstimatedBirthsDie={4}, actualGpuDeathsAndSprays=not exposed by VisualEffect API",
-                            entity,
-                            Mathf.RoundToInt(telemetry.EstimatedJetBirths),
-                            aliveParticles,
-                            aliveDelta,
-                            Mathf.RoundToInt(expectedSpraysIfEveryJetParticleDies));
-
-                        telemetry.PreviousAliveParticles = aliveParticles;
-                        telemetry.HasAliveSample = true;
-                        telemetry.ElapsedSeconds = 0f;
-                        telemetry.EstimatedJetBirths = 0f;
-                    }
-
-                    m_ParticleTelemetry[entity] = telemetry;
-                }
-
-                if (!m_RuntimeStateLogged && withinLod && ++m_RuntimeStateFrames >= 120)
-                {
-                    m_RuntimeStateLogged = true;
-                    Mod.Log.InfoFormat(
-                        "Fountain VFX runtime: active={0}, culled={1}, aliveParticles={2}, playRate={3:F3}, distance={4:F1}, position={5}",
-                        effect.isActiveAndEnabled,
-                        effect.culled,
-                        effect.aliveParticleCount,
-                        effect.playRate,
-                        Vector3.Distance(cameraPosition, worldPosition),
-                        worldPosition);
                 }
             }
 
             foreach (Entity entity in m_EntitiesToRemove)
                 m_FountainEffects.Remove(entity);
+        }
+
+        private void UpdateFountainWindInput(VisualEffect effect, quaternion worldRotation,
+            Vector3 worldWindAcceleration)
+        {
+            Vector3 graphScale = new Vector3(Mathf.Max(0.001f, JetSpread), Mathf.Max(0.001f, JetHeight), Mathf.Max(0.001f, JetSpread));
+            Quaternion inverseWorldRotation = Quaternion.Inverse(ToUnityQuaternion(worldRotation));
+            Vector3 localAcceleration = inverseWorldRotation * worldWindAcceleration;
+            localAcceleration = new Vector3(localAcceleration.x / graphScale.x,
+                localAcceleration.y / graphScale.y, localAcceleration.z / graphScale.z);
+            effect.SetVector3(WindAccelerationProperty, localAcceleration);
+        }
+
+        private static Vector3 GetTreeWindAcceleration(WindVolumeComponent wind, float time)
+        {
+            if (wind == null)
+                return Vector3.zero;
+
+            float directionPeriod = Mathf.Max(0.01f, wind.windDirectionVariancePeriod.value);
+            float directionRadians = Mathf.Deg2Rad * wind.windDirection.value +
+                Mathf.Cos(2f * Mathf.PI * time / directionPeriod) * Mathf.Deg2Rad * wind.windDirectionVariance.value;
+            Vector3 direction = Quaternion.Euler(0f, directionRadians * Mathf.Rad2Deg, 0f) * Vector3.forward;
+
+            float globalScale = wind.windGlobalStrengthScale.value * wind.windGlobalStrengthScale2.value;
+            float gust = wind.windTreeGustStrengthControl.value == null
+                ? 1f
+                : Mathf.Max(0f, wind.windTreeGustStrengthControl.value.Evaluate(time));
+            float flutterPeriod = Mathf.Max(0.01f, wind.windTreeFlutterGustVariancePeriod.value);
+            float flutter = Mathf.Sin(2f * Mathf.PI * time / flutterPeriod) * wind.windTreeFlutterGustStrength.value;
+            float treeWindStrength = Mathf.Max(0f,
+                wind.windTreeBaseStrength.value + wind.windTreeGustStrength.value * gust + flutter) * globalScale;
+            return direction * (treeWindStrength * TreeWindAccelerationScale);
+        }
+
+        private static Quaternion ToUnityQuaternion(quaternion value)
+        {
+            return new Quaternion(value.value.x, value.value.y, value.value.z, value.value.w);
         }
 
         private void DestroyAllFountainEffects()
@@ -372,7 +320,6 @@ namespace AutomaticTextureReplacer
             }
 
             m_FountainEffects.Clear();
-            m_ParticleTelemetry.Clear();
         }
 
         protected override void OnDestroy()

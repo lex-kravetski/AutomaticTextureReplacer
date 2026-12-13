@@ -38,9 +38,8 @@ public static class FountainVfxBundleBuilder
             BuildBundle();
             EditorApplication.Exit(0);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Debug.LogException(exception);
             EditorApplication.Exit(1);
         }
     }
@@ -380,6 +379,8 @@ public static class FountainVfxBundleBuilder
         MethodInfo addChild = updateContext.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
         EnsureBlock("UnityEditor.VFX.Block.Gravity", updateContext, blockBaseType, addChild, gravity: true);
         EnsureBlock("UnityEditor.VFX.Block.KillAABox", updateContext, blockBaseType, addChild, gravity: false);
+        EnsureVectorParameter(graph, "FountainWindAcceleration", Vector3.zero);
+        EnsureWindForceBlock(graph, updateContext, blockBaseType);
 
         EditorUtility.SetDirty((UnityEngine.Object)resource);
         EditorUtility.SetDirty((UnityEngine.Object)graph);
@@ -542,7 +543,6 @@ public static class FountainVfxBundleBuilder
         if (created)
         {
             addChild.Invoke(context, new object[] { block, -1, true });
-            Debug.Log("Added per-particle fountain variation for " + attribute);
         }
     }
 
@@ -608,7 +608,6 @@ public static class FountainVfxBundleBuilder
 
         slot.GetType().GetProperty("value").SetValue(slot, value);
         addChild.Invoke(context, new object[] { block, -1, true });
-        Debug.Log("Added fountain VFX block: " + blockTypeName);
     }
 
     private static void SetKillPlane(object killBlock, float localPlaneY)
@@ -621,6 +620,74 @@ public static class FountainVfxBundleBuilder
         valueType.GetField("center").SetValue(value, new Vector3(0f, localPlaneY - 10f, 0f));
         valueType.GetField("size").SetValue(value, new Vector3(1000f, 20f, 1000f));
         slot.GetType().GetProperty("value").SetValue(slot, value);
+    }
+
+    private static object EnsureVectorParameter(object graph, string name, Vector3 defaultValue)
+    {
+        Type parameterType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), "UnityEditor.VFX.VFXParameter");
+        if (parameterType == null)
+            throw new InvalidOperationException("Unity VFX Graph has no parameter model for " + name + ".");
+
+        object parameter = (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(child => parameterType.IsInstanceOfType(child) &&
+                string.Equals(parameterType.GetProperty("exposedName")?.GetValue(child) as string, name, StringComparison.Ordinal));
+        if (parameter == null)
+        {
+            parameter = ScriptableObject.CreateInstance(parameterType);
+            parameterType.GetMethod("Init", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(parameter, new object[] { typeof(Vector3) });
+            FindField(parameterType, "m_ExposedName").SetValue(parameter, name);
+            FindField(parameterType, "m_Exposed").SetValue(parameter, true);
+            graph.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(graph, new object[] { parameter, -1, false });
+        }
+
+        parameterType.GetProperty("value").SetValue(parameter, defaultValue);
+        EditorUtility.SetDirty((UnityEngine.Object)parameter);
+        graph.GetType().GetMethod("BuildParameterInfo", BindingFlags.Public | BindingFlags.Instance)?.Invoke(graph, null);
+        return parameter;
+    }
+
+    private static void LinkParameterToSlot(object graph, string parameterName, object inputSlot)
+    {
+        object parameter = EnsureVectorParameter(graph, parameterName, Vector3.zero);
+        object outputSlot = GetOutputSlots(parameter).Cast<object>().FirstOrDefault();
+        MethodInfo link = inputSlot.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .FirstOrDefault(method => method.Name == "Link" && method.GetParameters().Length == 2 &&
+                method.GetParameters()[1].ParameterType == typeof(bool));
+        if (outputSlot == null || link == null)
+            throw new InvalidOperationException("Could not connect VFX property '" + parameterName + "'.");
+        inputSlot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(inputSlot, new object[] { true });
+        if (!(bool)link.Invoke(inputSlot, new object[] { outputSlot, true }))
+            throw new InvalidOperationException("Could not connect VFX property '" + parameterName + "'.");
+    }
+
+    private static object EnsureNamedBlock(object context, Type blockBaseType, string blockTypeName, string label)
+    {
+        Type blockType = blockBaseType.Assembly.GetType(blockTypeName);
+        object block = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(child => child.GetType() == blockType &&
+                string.Equals(((UnityEngine.Object)child).name, label, StringComparison.Ordinal));
+        if (block == null)
+        {
+            block = ScriptableObject.CreateInstance(blockType);
+            blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
+            context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(context, new object[] { block, -1, true });
+        }
+        ((UnityEngine.Object)block).name = label;
+        return block;
+    }
+
+    private static void EnsureWindForceBlock(object graph, object updateContext, Type blockBaseType)
+    {
+        object block = EnsureNamedBlock(updateContext, blockBaseType, "UnityEditor.VFX.Block.Force", "fountain-wind-force");
+        object forceSlot = GetInputSlots(block).Cast<object>().FirstOrDefault(slot =>
+            string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "Force", StringComparison.OrdinalIgnoreCase));
+        if (forceSlot == null)
+            throw new InvalidOperationException("The VFX Force block has no Force input.");
+        LinkParameterToSlot(graph, "FountainWindAcceleration", forceSlot);
+        EditorUtility.SetDirty((UnityEngine.Object)block);
     }
 
     private static void ConfigureParticleBounds(object initialize, Vector3 center, Vector3 size)
@@ -740,7 +807,6 @@ public static class FountainVfxBundleBuilder
         ConfigureParticleBounds(spray[0], Vector3.zero, new Vector3(20f, 12f, 20f));
         EditorUtility.SetDirty((UnityEngine.Object)resource);
         EditorUtility.SetDirty((UnityEngine.Object)graph);
-        Debug.Log("Built ring-only impact simulation and separate fountain splash system.");
     }
 
     private static void RemoveDuplicateImpactContexts(object graph, object[] contexts)
@@ -1585,7 +1651,6 @@ public static class FountainVfxBundleBuilder
 
         var properties = new System.Collections.Generic.List<VFXExposedProperty>();
         graph.GetExposedProperties(properties);
-        Debug.Log("Fountain graph imported: " + graph.name + "; exposed properties=" + properties.Count);
 
         string buildOutputPath = Path.GetFullPath("BuildOutput");
         Directory.CreateDirectory(buildOutputPath);
@@ -1595,7 +1660,6 @@ public static class FountainVfxBundleBuilder
             assetBundleName = BundleName,
             assetNames = new[] { AssetPath, DropletTexturePath, FoamTexturePath },
         };
-        Debug.Log("Asset bundle assignments: " + string.Join(", ", AssetDatabase.GetAllAssetBundleNames()));
         AssetBundleManifest manifest = BuildPipeline.BuildAssetBundles(
             buildOutputPath,
             new[] { build },
@@ -1603,7 +1667,6 @@ public static class FountainVfxBundleBuilder
             BuildTarget.StandaloneWindows64);
 
         string[] bundleNames = manifest == null ? Array.Empty<string>() : manifest.GetAllAssetBundles();
-        Debug.Log("Built bundle names: " + string.Join(", ", bundleNames));
         string bundlePath = Path.Combine(buildOutputPath, BundleName);
         if (Array.IndexOf(bundleNames, BundleName) < 0 || !File.Exists(bundlePath))
             throw new InvalidOperationException("Unity did not produce the fountain VFX AssetBundle.");
@@ -1615,7 +1678,6 @@ public static class FountainVfxBundleBuilder
         try
         {
             string[] assetNames = bundle.GetAllAssetNames();
-            Debug.Log("Bundle contents: " + string.Join(", ", assetNames));
             VisualEffectAsset bundledGraph = bundle.LoadAsset<VisualEffectAsset>(AssetPath.ToLowerInvariant());
             if (bundledGraph == null)
                 throw new InvalidOperationException("The bundle does not contain its VisualEffectAsset.");
@@ -1635,6 +1697,5 @@ public static class FountainVfxBundleBuilder
         Directory.CreateDirectory(modAssetsPath);
         string modBundlePath = Path.Combine(modAssetsPath, BundleName);
         File.Copy(bundlePath, modBundlePath, true);
-        Debug.Log("Built fountain VFX AssetBundle at " + modBundlePath);
     }
 }

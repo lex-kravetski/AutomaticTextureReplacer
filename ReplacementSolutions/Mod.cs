@@ -2,7 +2,6 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 using Colossal.IO.AssetDatabase;
-using Colossal.Logging;
 using Colossal.UI;
 using Game.Tools;
 using Game.Common;
@@ -22,7 +21,6 @@ namespace AutomaticTextureReplacer
     /// </summary>
     public sealed class Mod : IMod
     {
-        public static ILog Log { get; } = CreateSessionLogger();
         public static ReplacementSolutionsSettings Settings { get; private set; }
 
         public void OnLoad(UpdateSystem updateSystem)
@@ -105,12 +103,6 @@ namespace AutomaticTextureReplacer
             ExecutableAsset modAsset = AssetDatabase.global.GetAsset(
                 SearchFilter<ExecutableAsset>.ByCondition(x => x.definition?.FullName == assemblyName));
             return modAsset == null ? null : Path.GetDirectoryName(modAsset.GetMeta().path);
-        }
-
-        private static ILog CreateSessionLogger()
-        {
-            ILog logger = LogManager.GetLogger("ReplacementSolutions").SetShowsErrorsInUI(false);
-            return logger;
         }
 
         private static bool MigrateLegacySettingsFile()
