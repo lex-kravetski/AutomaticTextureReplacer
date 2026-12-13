@@ -30,10 +30,16 @@ namespace AutomaticTextureReplacer
     public sealed partial class ReplacementSolutionsUISystem : UISystemBase
     {
         private ValueBinding<bool> m_DialogOpen;
+        private ValueBinding<bool> m_FountainJetDialogOpen;
+        private ValueBinding<string> m_FountainJetParametersJson;
         private ValueBinding<int> m_DialogX;
         private ValueBinding<int> m_DialogY;
         private ValueBinding<int> m_DialogWidth;
         private ValueBinding<int> m_DialogHeight;
+        private ValueBinding<int> m_FountainJetDialogX;
+        private ValueBinding<int> m_FountainJetDialogY;
+        private ValueBinding<int> m_FountainJetDialogWidth;
+        private ValueBinding<int> m_FountainJetDialogHeight;
         private ValueBinding<int> m_DialogFontSize;
         private ValueBinding<string> m_ReplacementScope;
         private ValueBinding<string> m_ActiveMainTab;
@@ -224,10 +230,18 @@ namespace AutomaticTextureReplacer
 
             ReplacementSolutionsSettings settings = Mod.Settings;
             AddBinding(m_DialogOpen = new ValueBinding<bool>("replacementsolutions", "dialogOpen", settings?.DialogOpen ?? false));
+            AddBinding(m_FountainJetDialogOpen = new ValueBinding<bool>("replacementsolutions", "fountainJetDialogOpen", false));
+            AddBinding(m_FountainJetParametersJson = new ValueBinding<string>(
+                "replacementsolutions", "fountainJetParametersJson",
+                JsonUtility.ToJson(LargeFountainWaterVfxSystem.GetConfiguration(LargeFountainWaterVfxSystem.FountainJetProfileId))));
             AddBinding(m_DialogX = new ValueBinding<int>("replacementsolutions", "dialogX", settings?.DialogX ?? -1));
             AddBinding(m_DialogY = new ValueBinding<int>("replacementsolutions", "dialogY", settings?.DialogY ?? -1));
             AddBinding(m_DialogWidth = new ValueBinding<int>("replacementsolutions", "dialogWidth", settings?.DialogWidth ?? -1));
             AddBinding(m_DialogHeight = new ValueBinding<int>("replacementsolutions", "dialogHeight", settings?.DialogHeight ?? -1));
+            AddBinding(m_FountainJetDialogX = new ValueBinding<int>("replacementsolutions", "fountainJetDialogX", settings?.FountainJetDialogX ?? -1));
+            AddBinding(m_FountainJetDialogY = new ValueBinding<int>("replacementsolutions", "fountainJetDialogY", settings?.FountainJetDialogY ?? -1));
+            AddBinding(m_FountainJetDialogWidth = new ValueBinding<int>("replacementsolutions", "fountainJetDialogWidth", settings?.FountainJetDialogWidth ?? -1));
+            AddBinding(m_FountainJetDialogHeight = new ValueBinding<int>("replacementsolutions", "fountainJetDialogHeight", settings?.FountainJetDialogHeight ?? -1));
             AddBinding(m_DialogFontSize = new ValueBinding<int>("replacementsolutions", "dialogFontSize", settings?.DialogFontSize ?? 100));
             AddBinding(m_ReplacementScope = new ValueBinding<string>(
                 "replacementsolutions",
@@ -363,9 +377,15 @@ namespace AutomaticTextureReplacer
             });
             AddBinding(new TriggerBinding("replacementsolutions", "toggleDialog", () =>
                 ToggleModDialogs()));
+            AddBinding(new TriggerBinding<string>("replacementsolutions", "setFountainJetParameters", SetFountainJetParameters));
+            AddBinding(new TriggerBinding("replacementsolutions", "logFountainJetParameters", LogFountainJetParameters));
+            AddBinding(new TriggerBinding("replacementsolutions", "logFountainCameraDistance", LogFountainCameraDistance));
+            AddBinding(new TriggerBinding("replacementsolutions", "toggleFountainJetDialog", ToggleFountainJetDialog));
             AddBinding(new TriggerBinding("replacementsolutions", "closeDialog", () => SetDialogOpen(false)));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "setDialogPosition", SetDialogPosition));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "setDialogSize", SetDialogSize));
+            AddBinding(new TriggerBinding<string>("replacementsolutions", "setFountainJetDialogPosition", SetFountainJetDialogPosition));
+            AddBinding(new TriggerBinding<string>("replacementsolutions", "setFountainJetDialogSize", SetFountainJetDialogSize));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "openSurfacePicker", OpenSurfacePicker));
             AddBinding(new TriggerBinding("replacementsolutions", "closeSurfacePicker", CloseSurfacePicker));
             AddBinding(new TriggerBinding<string>("replacementsolutions", "openSurfaceScaleEditor", OpenSurfaceScaleEditor));
@@ -666,6 +686,46 @@ namespace AutomaticTextureReplacer
             m_DialogOpen.Update(isOpen);
         }
 
+        private void SetFountainJetParameters(string json)
+        {
+            FountainJetConfiguration configuration;
+            try
+            {
+                configuration = JsonUtility.FromJson<FountainJetConfiguration>(json);
+            }
+            catch (Exception exception)
+            {
+                Mod.Log.Error(exception, "Invalid Fountain Water Jet parameters.");
+                return;
+            }
+            if (configuration == null)
+                return;
+
+            LargeFountainWaterVfxSystem.SetConfiguration(
+                LargeFountainWaterVfxSystem.FountainJetProfileId, configuration);
+            m_FountainJetParametersJson.Update(JsonUtility.ToJson(configuration));
+        }
+
+        private void ToggleFountainJetDialog()
+        {
+            bool open = !m_FountainJetDialogOpen.value;
+            if (open && Mod.Settings?.DialogOpen == true)
+                SetDialogOpen(false);
+            m_FountainJetDialogOpen.Update(open);
+        }
+
+        private void LogFountainJetParameters()
+        {
+            FountainJetConfiguration configuration = LargeFountainWaterVfxSystem.GetConfiguration(
+                LargeFountainWaterVfxSystem.FountainJetProfileId);
+            World.GetExistingSystemManaged<LargeFountainWaterVfxSystem>()?.LogFountainJetConfiguration(configuration);
+        }
+
+        private void LogFountainCameraDistance()
+        {
+            World.GetExistingSystemManaged<LargeFountainWaterVfxSystem>()?.LogNearestFountainDistance();
+        }
+
         private void ToggleModDialogs()
         {
             if (Mod.Settings == null)
@@ -738,6 +798,36 @@ namespace AutomaticTextureReplacer
             Mod.Settings.ApplyAndSave();
             m_DialogWidth.Update(width);
             m_DialogHeight.Update(height);
+        }
+
+        private void SetFountainJetDialogPosition(string value)
+        {
+            string[] parts = value?.Split(',');
+            if (parts == null || parts.Length != 2 ||
+                !int.TryParse(parts[0], out int x) || !int.TryParse(parts[1], out int y) ||
+                Mod.Settings == null)
+                return;
+
+            Mod.Settings.FountainJetDialogX = System.Math.Max(0, x);
+            Mod.Settings.FountainJetDialogY = System.Math.Max(0, y);
+            Mod.Settings.ApplyAndSave();
+            m_FountainJetDialogX.Update(Mod.Settings.FountainJetDialogX);
+            m_FountainJetDialogY.Update(Mod.Settings.FountainJetDialogY);
+        }
+
+        private void SetFountainJetDialogSize(string value)
+        {
+            string[] parts = value?.Split(',');
+            if (parts == null || parts.Length != 2 ||
+                !int.TryParse(parts[0], out int width) || !int.TryParse(parts[1], out int height) ||
+                Mod.Settings == null)
+                return;
+
+            Mod.Settings.FountainJetDialogWidth = System.Math.Max(1, width);
+            Mod.Settings.FountainJetDialogHeight = System.Math.Max(1, height);
+            Mod.Settings.ApplyAndSave();
+            m_FountainJetDialogWidth.Update(Mod.Settings.FountainJetDialogWidth);
+            m_FountainJetDialogHeight.Update(Mod.Settings.FountainJetDialogHeight);
         }
 
         private void OpenSurfacePicker(string contextJson)

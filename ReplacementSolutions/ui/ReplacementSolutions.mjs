@@ -73,6 +73,273 @@ const register = (moduleRegistry) => {
       }, label);
     return h("div", { className: outerClassName, style: outerStyle }, button);
   };
+  const createSliderControl = (label, sliderElement, valueElement, valueClassName = "atrScaleCurrentValue") => h("div", { className: "atrScaleControlRow", "data-dialog-min-width": true },
+    h("span", { className: "atrScaleControlLabel" }, label),
+    h("div", { className: "atrScaleSliderHost", "data-dialog-use-min-width": true }, sliderElement),
+    typeof valueElement === "string" || typeof valueElement === "number"
+      ? h("strong", { className: valueClassName }, valueElement)
+      : h("div", { className: valueClassName }, valueElement));
+  const createDialogHeader = (title, onMouseDownCapture, className = "", alignmentTarget = "[data-dialog-title-align]") => h("div", {
+    className: ["atrDialogHeader", className].filter(Boolean).join(" "),
+    "data-dialog-header": true,
+    "data-dialog-title-target": alignmentTarget,
+    onMouseDownCapture,
+  }, h("span", { className: "atrDialogHeaderTitle" }, title));
+  const useDialogTitleAlignment = (open, frameRef) => {
+    React.useEffect(() => {
+      const root = frameRef.current;
+      if (!open || !root) return undefined;
+      const header = root.querySelector("[data-dialog-header]");
+      const title = header?.querySelector(".atrDialogHeaderTitle");
+      const selector = header?.getAttribute("data-dialog-title-target");
+      const target = selector ? root.querySelector(selector) : null;
+      if (!title || !target) return undefined;
+      let animationFrame = 0;
+      const align = () => {
+        title.style.transform = "";
+        const offset = target.getBoundingClientRect().left - title.getBoundingClientRect().left;
+        title.style.transform = `translateX(${offset}px)`;
+      };
+      const schedule = () => {
+        cancelAnimationFrame(animationFrame);
+        animationFrame = requestAnimationFrame(align);
+      };
+      schedule();
+      const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+      observer?.observe(root);
+      observer?.observe(header);
+      observer?.observe(target);
+      window.addEventListener("resize", schedule);
+      return () => {
+        cancelAnimationFrame(animationFrame);
+        observer?.disconnect();
+        window.removeEventListener("resize", schedule);
+        title.style.transform = "";
+      };
+    }, [open, frameRef]);
+  };
+  const measureMinimumDialogWidth = (root) => {
+    if (!root) return 0;
+    const body = root.querySelector("[data-dialog-body]");
+    if (!body) return 0;
+    const widthOfRow = (row) => {
+      const style = window.getComputedStyle(row);
+      const children = [...row.children].filter((child) => child.tagName !== "LEGEND" && window.getComputedStyle(child).display !== "none");
+      const gap = parseFloat(style.columnGap || style.gap) || 0;
+      const horizontalInsets = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+        .reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
+      const childrenWidth = children.reduce((sum, child) => {
+        const childStyle = window.getComputedStyle(child);
+        const childWidth = child.hasAttribute("data-dialog-use-min-width")
+          ? (parseFloat(childStyle.minWidth) || 0)
+          : child.scrollWidth;
+        return sum + childWidth +
+          (parseFloat(childStyle.marginLeft) || 0) + (parseFloat(childStyle.marginRight) || 0);
+      }, 0);
+      return horizontalInsets + childrenWidth + gap * Math.max(0, children.length - 1);
+    };
+    const rowWidth = Math.max(0, ...[...root.querySelectorAll("[data-dialog-min-width]")].map(widthOfRow));
+    const bodyStyle = window.getComputedStyle(body);
+    const bodyInsets = [bodyStyle.paddingLeft, bodyStyle.paddingRight, bodyStyle.borderLeftWidth, bodyStyle.borderRightWidth]
+      .reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
+    const panel = root.firstElementChild;
+    const panelStyle = panel ? window.getComputedStyle(panel) : null;
+    const panelInsets = panelStyle
+      ? [panelStyle.borderLeftWidth, panelStyle.borderRightWidth].reduce((sum, value) => sum + (parseFloat(value) || 0), 0)
+      : 0;
+    return Math.ceil(rowWidth + bodyInsets + panelInsets);
+  };
+  const measureMinimumDialogHeight = (root) => {
+    if (!root) return 0;
+    const body = root.querySelector("[data-dialog-body]");
+    const footer = root.querySelector("[data-dialog-footer]");
+    const header = root.querySelector("[data-dialog-header]");
+    if (!body) return 0;
+    const bodyStyle = window.getComputedStyle(body);
+    const gap = parseFloat(bodyStyle.rowGap || bodyStyle.gap) || 0;
+    const rows = [...body.children].filter((row) => row.hasAttribute("data-dialog-min-height"));
+    const rowsHeight = rows.reduce((sum, row) => {
+      const style = window.getComputedStyle(row);
+      return sum + row.scrollHeight + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+    }, 0) + gap * Math.max(0, rows.length - 1);
+    const bodyInsets = [bodyStyle.paddingTop, bodyStyle.paddingBottom, bodyStyle.borderTopWidth, bodyStyle.borderBottomWidth]
+      .reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
+    const headerHeight = header ? header.scrollHeight : 0;
+    const panel = root.firstElementChild;
+    const panelStyle = panel ? window.getComputedStyle(panel) : null;
+    const panelInsets = panelStyle
+      ? [panelStyle.borderTopWidth, panelStyle.borderBottomWidth].reduce((sum, value) => sum + (parseFloat(value) || 0), 0)
+      : 0;
+    const footerHeight = footer ? footer.scrollHeight : 0;
+    const gapCount = Math.max(0, rows.length + (footer ? 1 : 0) - 1);
+    return Math.ceil(rowsHeight + footerHeight + gap * gapCount + bodyInsets + headerHeight + panelInsets);
+  };
+  const useManagedDialogFrame = (open, frameRef, savedGeometry, savePosition, saveSize) => {
+    const [frameSize, setFrameSize] = React.useState(null);
+    const [framePosition, setFramePosition] = React.useState(null);
+    const [contentMinimumWidth, setContentMinimumWidth] = React.useState(0);
+    const [contentMinimumHeight, setContentMinimumHeight] = React.useState(0);
+    const defaultWidth = Math.round(window.innerWidth / 3);
+    const maxWidth = Math.max(0, window.innerWidth - 16);
+    const minimumWidth = Math.min(maxWidth, contentMinimumWidth || defaultWidth);
+    const width = Math.min(maxWidth, Math.max(minimumWidth, frameSize?.width ?? defaultWidth));
+    const maxHeight = Math.max(0, window.innerHeight - 16);
+    const defaultHeight = Math.min(760, Math.max(320, Math.round(window.innerHeight * 0.84)));
+    const minimumHeight = Math.min(maxHeight, contentMinimumHeight);
+    const height = Math.min(maxHeight, Math.max(minimumHeight, frameSize?.height ?? defaultHeight));
+    const rawPosition = framePosition || {
+      x: Math.round((window.innerWidth - width) / 2),
+      y: Math.round(window.innerHeight * 0.08),
+    };
+    const position = {
+      x: Math.max(8, Math.min(Math.max(8, window.innerWidth - width - 8), rawPosition.x)),
+      y: Math.max(8, Math.min(Math.max(8, window.innerHeight - height - 8), rawPosition.y)),
+    };
+    React.useEffect(() => {
+      if (!open) return undefined;
+      const savedWidth = Number(savedGeometry?.width);
+      const savedHeight = Number(savedGeometry?.height);
+      const savedX = Number(savedGeometry?.x);
+      const savedY = Number(savedGeometry?.y);
+      const measure = () => {
+        const measured = measureMinimumDialogWidth(frameRef.current);
+        setContentMinimumWidth((current) => Math.abs(current - measured) < 1 ? current : measured);
+        const measuredHeight = measureMinimumDialogHeight(frameRef.current);
+        setContentMinimumHeight((current) => Math.abs(current - measuredHeight) < 1 ? current : measuredHeight);
+      };
+      measure();
+      const measuredWidth = measureMinimumDialogWidth(frameRef.current);
+      const measuredHeight = measureMinimumDialogHeight(frameRef.current);
+      const viewportWidth = Math.max(0, window.innerWidth - 16);
+      const viewportHeight = Math.max(0, window.innerHeight - 16);
+      const minWidth = Math.min(viewportWidth, measuredWidth || defaultWidth);
+      const minHeight = Math.min(viewportHeight, measuredHeight);
+      const nextWidth = Math.min(viewportWidth, Math.max(minWidth, savedWidth > 0 ? savedWidth : defaultWidth));
+      const nextHeight = Math.min(viewportHeight, Math.max(minHeight, savedHeight > 0 ? savedHeight : defaultHeight));
+      const rawX = savedX >= 0 ? savedX : Math.round((window.innerWidth - nextWidth) / 2);
+      const rawY = savedY >= 0 ? savedY : Math.round(window.innerHeight * 0.08);
+      const nextX = Math.max(8, Math.min(Math.max(8, window.innerWidth - nextWidth - 8), rawX));
+      const nextY = Math.max(8, Math.min(Math.max(8, window.innerHeight - nextHeight - 8), rawY));
+      setFrameSize({ width: nextWidth, height: nextHeight });
+      setFramePosition({ x: nextX, y: nextY });
+      if (savedWidth !== Math.round(nextWidth) || savedHeight !== Math.round(nextHeight))
+        saveSize?.(nextWidth, nextHeight);
+      if (savedX !== Math.round(nextX) || savedY !== Math.round(nextY))
+        savePosition?.(nextX, nextY);
+      const observer = typeof ResizeObserver !== "undefined" && frameRef.current
+        ? new ResizeObserver(measure)
+        : null;
+      if (observer && frameRef.current) {
+        observer.observe(frameRef.current);
+        frameRef.current.querySelectorAll("[data-dialog-min-width]").forEach((row) => observer.observe(row));
+        frameRef.current.querySelectorAll("[data-dialog-min-height]").forEach((row) => observer.observe(row));
+      }
+      window.addEventListener("resize", measure);
+      return () => {
+        observer?.disconnect();
+        window.removeEventListener("resize", measure);
+      };
+    }, [open, frameRef]);
+    const beginDrag = (event) => {
+      if (event.button !== 0 || event.target.closest("button")) return;
+      const rect = frameRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const move = (e) => setFramePosition({
+        x: Math.max(8, Math.min(window.innerWidth - rect.width - 8, rect.left + e.clientX - startX)),
+        y: Math.max(8, Math.min(window.innerHeight - rect.height - 8, rect.top + e.clientY - startY)),
+      });
+      const end = (e) => {
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", end);
+        const x = Math.max(8, Math.min(window.innerWidth - rect.width - 8, rect.left + e.clientX - startX));
+        const y = Math.max(8, Math.min(window.innerHeight - rect.height - 8, rect.top + e.clientY - startY));
+        setFramePosition({ x, y });
+        savePosition?.(x, y);
+      };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", end);
+    };
+    const beginResize = (event, fromLeft = false) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startWidth = width;
+      const startHeight = height;
+      const startXPosition = position.x;
+      const move = (e) => {
+        const nextWidth = Math.max(minimumWidth, Math.min(maxWidth, startWidth + (e.clientX - startX) * (fromLeft ? -1 : 1)));
+        const nextHeight = Math.max(minimumHeight, Math.min(maxHeight, startHeight + e.clientY - startY));
+        setFrameSize({ width: nextWidth, height: nextHeight });
+        if (fromLeft) setFramePosition({ x: startXPosition + startWidth - nextWidth, y: position.y });
+      };
+      const end = (e) => {
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", end);
+        const nextWidth = Math.max(minimumWidth, Math.min(maxWidth, startWidth + (e.clientX - startX) * (fromLeft ? -1 : 1)));
+        const nextHeight = Math.max(minimumHeight, Math.min(maxHeight, startHeight + e.clientY - startY));
+        const nextX = fromLeft ? startXPosition + startWidth - nextWidth : position.x;
+        setFrameSize({ width: nextWidth, height: nextHeight });
+        saveSize?.(nextWidth, nextHeight);
+        if (fromLeft) {
+          setFramePosition({ x: nextX, y: position.y });
+          savePosition?.(nextX, position.y);
+        }
+      };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", end);
+    };
+    return {
+      position,
+      style: { display: open ? "block" : "none", left: `${position.x}px`, top: `${position.y}px`, width: `${width}px`, height: `${height}px` },
+      beginDrag,
+      beginResize,
+    };
+  };
+  const NumericEditBox = ({ value, onValueChange, formatValue = (number) => String(number), ...inputProps }) => {
+    const inputType = inputProps.type;
+    const editableInputProps = { ...inputProps };
+    delete editableInputProps.type;
+    const [draft, setDraft] = React.useState(() => formatValue(Number(value)));
+    const focused = React.useRef(false);
+    const currentValue = React.useRef(Number(value));
+    currentValue.current = Number(value);
+    React.useEffect(() => {
+      if (!focused.current) setDraft(formatValue(Number(value)));
+    }, [value, formatValue]);
+    return h("input", {
+      ...editableInputProps,
+      type: inputType === "number" ? "text" : inputType,
+      inputMode: inputType === "number" ? "decimal" : inputProps.inputMode,
+      value: draft,
+      onFocus: (event) => {
+        focused.current = true;
+        inputProps.onFocus?.(event);
+      },
+      onDoubleClick: (event) => {
+        event.currentTarget.select();
+        inputProps.onDoubleClick?.(event);
+      },
+      onChange: (event) => {
+        const text = event.target.value;
+        setDraft(text);
+        if (text.trim() === "") return;
+        const parsed = Number(text);
+        if (Number.isFinite(parsed) && parsed !== currentValue.current)
+          onValueChange(parsed);
+      },
+      onBlur: (event) => {
+        focused.current = false;
+        const parsed = Number(draft);
+        const resolved = draft.trim() !== "" && Number.isFinite(parsed) ? parsed : currentValue.current;
+        if (resolved !== currentValue.current) onValueChange(resolved);
+        setDraft(formatValue(resolved));
+        inputProps.onBlur?.(event);
+      },
+    });
+  };
   const createTintedPrimaryButton = (label, onSelect, options = {}) => {
     const { tone = "blue", className, ...buttonOptions } = options;
     return createButton(label, onSelect, {
@@ -83,6 +350,7 @@ const register = (moduleRegistry) => {
   };
   const GameCheckbox = moduleRegistry.get("game-ui/common/input/toggle/checkbox/checkbox.tsx", "Checkbox");
   const GameSlider = moduleRegistry.get("game-ui/common/input/slider/slider.tsx", "Slider");
+  const GameDraggableValue = moduleRegistry.get("game-ui/common/input/draggable-value/draggable-value.tsx", "DraggableValue");
   const GameColorPicker = moduleRegistry.get("game-ui/common/input/color-picker/color-picker/color-picker.tsx", "ColorPicker");
   const useSliderStepTransformer = moduleRegistry.get("game-ui/common/input/slider/slider.tsx", "useStepTransformer");
   const gameItemGridClasses = moduleRegistry.get("game-ui/game/components/item-grid/item-grid.module.scss", "classes") || {};
@@ -539,6 +807,10 @@ const register = (moduleRegistry) => {
   const dialogY$ = bindValue("replacementsolutions", "dialogY", -1);
   const dialogWidth$ = bindValue("replacementsolutions", "dialogWidth", -1);
   const dialogHeight$ = bindValue("replacementsolutions", "dialogHeight", -1);
+  const fountainJetDialogX$ = bindValue("replacementsolutions", "fountainJetDialogX", -1);
+  const fountainJetDialogY$ = bindValue("replacementsolutions", "fountainJetDialogY", -1);
+  const fountainJetDialogWidth$ = bindValue("replacementsolutions", "fountainJetDialogWidth", -1);
+  const fountainJetDialogHeight$ = bindValue("replacementsolutions", "fountainJetDialogHeight", -1);
   const toolbarPickerOpen$ = bindValue("replacementsolutions", "surfacePickerOpen", false);
   const toolbarScaleEditorOpen$ = bindValue("replacementsolutions", "surfaceScaleEditorOpen", false);
   const ToolbarButton = () => {
@@ -556,6 +828,110 @@ const register = (moduleRegistry) => {
     return ui.Button
       ? h(ui.Button, props)
       : h("button", { className: "atrToolbarFallback", onClick: toggle, title: "Replacement Solutions" }, "ATR");
+  };
+
+  const fountainJetDialogOpen$ = bindValue("replacementsolutions", "fountainJetDialogOpen", false);
+  const fountainJetParametersJson$ = bindValue("replacementsolutions", "fountainJetParametersJson", "{}");
+  const FountainJetToolbarButton = () => {
+    const open = useValue(fountainJetDialogOpen$);
+    const props = {
+      variant: "floating",
+      src: "coui://replacementsolutions/images/FountainJet_Icon.svg",
+      selected: open,
+      tooltipLabel: "Fountain jet parameters",
+      onSelect: () => trigger("replacementsolutions", "toggleFountainJetDialog"),
+    };
+    return ui.Button
+      ? h(ui.Button, props)
+      : h("button", { className: "atrToolbarFallback", onClick: props.onSelect, title: props.tooltipLabel }, "F");
+  };
+
+  const FountainJetDialog = () => {
+    const open = useValue(fountainJetDialogOpen$);
+    const parametersJson = useValue(fountainJetParametersJson$);
+    const savedX = useValue(fountainJetDialogX$);
+    const savedY = useValue(fountainJetDialogY$);
+    const savedWidth = useValue(fountainJetDialogWidth$);
+    const savedHeight = useValue(fountainJetDialogHeight$);
+    let parameters;
+    try { parameters = JSON.parse(parametersJson || "{}"); } catch (error) { parameters = {}; }
+    const update = (name, value) => {
+      if (Number(parameters[name]) === Number(value)) return;
+      const next = { ...parameters, [name]: value };
+      trigger("replacementsolutions", "setFountainJetParameters", JSON.stringify(next));
+    };
+    const dialogRef = React.useRef(null);
+    const dialogFrame = useManagedDialogFrame(open, dialogRef,
+      { x: savedX, y: savedY, width: savedWidth, height: savedHeight },
+      (x, y) => trigger("replacementsolutions", "setFountainJetDialogPosition", `${Math.round(x)},${Math.round(y)}`),
+      (width, height) => trigger("replacementsolutions", "setFountainJetDialogSize", `${Math.round(width)},${Math.round(height)}`));
+    useDialogTitleAlignment(open, dialogRef);
+    const scalar = (label, name, minimum, maximum, step, digits = 2, integer = false) => {
+      const value = Number(parameters[name] ?? minimum);
+      const onChange = (...args) => {
+        const raw = readSliderDirectValue(...args);
+        update(name, integer ? Math.round(raw) : raw);
+      };
+      const slider = GameSlider
+        ? h(GameSlider, { focusKey: FocusDisabled, value, start: minimum, end: maximum, step, onChange, className: "atrFountainSlider" })
+        : h("input", { className: "atrFountainRange", type: "range", min: minimum, max: maximum, step, value, onChange: (event) => onChange(Number(event.target.value)) });
+      return h("div", { key: name, "data-dialog-min-height": true, ...(name === "InitialSpeed" ? { "data-dialog-title-align": true } : {}) }, createSliderControl(label, slider, h(NumericEditBox, {
+          id: `atr-fountain-${name}`,
+          className: "atrFountainNumber",
+          type: "number",
+          min: minimum,
+          max: maximum,
+          step,
+          value: integer ? Math.round(value) : value,
+          formatValue: (number) => integer ? String(Math.round(number)) : number.toFixed(digits),
+          onValueChange: (newValue) => update(name, integer ? Math.round(newValue) : newValue),
+        }), "atrFountainNumberSlot"));
+    };
+    const vector = (title, names, values, min, max) => h("fieldset", { className: "atrFountainVector", key: title, "data-dialog-min-width": true, "data-dialog-min-height": true },
+      h("legend", null, title),
+      ...names.map((name, axis) => {
+        const value = Number(parameters[name] ?? values[axis]);
+        const change = (newValue) => update(name, Number(newValue));
+        const drag = (current, delta) => Math.max(min, Math.min(max, current + 60 * delta));
+        return h("div", { className: "atrFountainVectorRow", key: name },
+          h("span", { className: "atrFountainAxisLabel" }, name.slice(-1)),
+          GameDraggableValue
+            ? h(GameDraggableValue, { value, disabled: false, className: "atrFountainDragValue", dragTransformation: drag, onChange: change }, "↔")
+            : h("span", { className: "atrFountainDragFallback" }, "↔"),
+          h(NumericEditBox, { className: "atrFountainVectorInput", type: "number", min, max, step: 0.01, value,
+            formatValue: (number) => number.toFixed(2), onValueChange: change }));
+      }));
+    const controls = [
+      vector("Source position", ["PositionX", "PositionY", "PositionZ"], [0, 0.51, 0], -10, 20),
+      vector("Rotation", ["RotationX", "RotationY", "RotationZ"], [0, 0, 0], -180, 180),
+      scalar("Initial speed", "InitialSpeed", 0, 50, 0.1),
+      scalar("Jet cone angle", "ConeAngle", 0, 90, 0.1),
+      scalar("Droplet size multiplier", "ParticleSize", 0.1, 5, 0.01),
+      scalar("Maximum angular speed", "MaxAngularSpeed", 0, 1440, 1, 0),
+      scalar("Particles per second", "ParticlesPerSecond", 0, 5000, 1, 0, true),
+      scalar("Cutoff plane height", "CutoffPlaneY", -2, 20, 0.01),
+      scalar("Foam opacity", "FoamOpacity", 0, 1, 0.01),
+      scalar("Splash count", "SplashCount", 0, 100, 1, 0, true),
+      scalar("Splash speed", "SplashSpeed", 0, 20, 0.1),
+      scalar("Splash cone angle", "SplashConeAngle", 0, 90, 0.1),
+      scalar("Splash size / droplet size", "SplashSizeMultiplier", 0, 1, 0.01),
+    ];
+    const footer = h("div", { className: "atrFountainDialogFooter", "data-dialog-min-width": true, "data-dialog-footer": true },
+        createButton("Log", () => trigger("replacementsolutions", "logFountainJetParameters"), { variant: "primary" }),
+        createButton("Camera Distance", () => trigger("replacementsolutions", "logFountainCameraDistance"), { variant: "primary" }));
+    const content = h("div", { className: "atrScaleDialogBody atrFountainDialogBody", "data-dialog-body": true }, ...controls, footer);
+    const header = createDialogHeader("Fountain Water Jet", dialogFrame.beginDrag, "atrFountainDialogHeader");
+    return h("div", { className: "atrFountainDialogPositioner", ref: dialogRef,
+      style: dialogFrame.style,
+      "aria-hidden": !open },
+      ui.Panel
+        ? h(ui.Panel, { className: "atrFountainDialogPanel", contentClassName: "atrScaleDialogPanelContent", header,
+          onClose: () => trigger("replacementsolutions", "toggleFountainJetDialog") }, content)
+        : h("section", { className: "atrFallbackPanel atrFountainDialogPanel" },
+          h("header", { className: "atrFountainDialogFallbackHeader" }, header,
+            h("button", { className: "atrCloseButton", onClick: () => trigger("replacementsolutions", "toggleFountainJetDialog"), title: "Close" }, "×")), content),
+      h("div", { className: "atrFountainResizeCorner atrFountainResizeLeft", onMouseDown: (event) => dialogFrame.beginResize(event, true), title: "Drag to resize" }),
+      h("div", { className: "atrFountainResizeCorner atrFountainResizeRight", onMouseDown: (event) => dialogFrame.beginResize(event), title: "Drag to resize" }));
   };
 
   const SurfaceThumbnailPreloader = () => {
@@ -702,6 +1078,7 @@ const register = (moduleRegistry) => {
     const [dragPosition, setDragPosition] = React.useState(null);
     const [size, setSize] = React.useState(null);
     const dialogRef = React.useRef(null);
+    useDialogTitleAlignment(open && !(scaleEditorOpen && (scaleEditorOrigin === "picker" || scaleEditorOrigin === "game-menu")), dialogRef);
     const catalog = React.useMemo(() => {
       try {
         return JSON.parse(catalogJson || "[]");
@@ -1124,6 +1501,7 @@ const register = (moduleRegistry) => {
     const filterControl = h("div", { className: "atrPickerFilter" },
       h("input", {
         className: "atrPickerFilterInput",
+        "data-dialog-title-align": true,
         type: "text",
         value: filterText,
         placeholder: "Filter surfaces…",
@@ -1157,8 +1535,11 @@ const register = (moduleRegistry) => {
       h(ui.Panel, {
         className: "atrPickerPanel",
         contentClassName: "atrPickerPanelContent",
-      header: h("div", { className: "atrDialogHeader atrPickerHeader", onMouseDownCapture: beginDrag },
-        isRoadPicker ? "Select a road" : pickerContext.kind === "areas" && pickerContext.side === "source" ? "Select a special industry" : "Select a surface"),
+      header: createDialogHeader(
+        isRoadPicker ? "Select a road" : pickerContext.kind === "areas" && pickerContext.side === "source" ? "Select a special industry" : "Select a surface",
+        beginDrag,
+        "atrPickerHeader",
+        "[data-dialog-title-align]"),
         onClose: cancelPicker,
       }, body), resizeCorners);
   };
@@ -1201,6 +1582,7 @@ const register = (moduleRegistry) => {
       baseColors: readParameterMap(useValue(surfaceBaseColorsJson$)),
     };
     const dialogRef = React.useRef(null);
+    useDialogTitleAlignment(open && !(scaleEditorOpen && (scaleEditorOrigin === "main" || scaleEditorOrigin === "picker" || scaleEditorOrigin === "game-menu")), dialogRef);
     const rulesScrollRef = React.useRef(null);
     const nextRuleId = React.useRef(1);
     const nextAreaRuleId = React.useRef(1);
@@ -1769,7 +2151,7 @@ const register = (moduleRegistry) => {
       return h("div", { className: "atrDialogPositioner", style: { ...style, display: open && !hideForScaleEditor ? "block" : "none" }, ref: dialogRef },
         h(ui.Panel, {
           className: "atrNativePanel",
-        header: h("div", { className: "atrDialogHeader", onMouseDownCapture: beginDrag }, "Replacement Solutions"),
+        header: createDialogHeader("Replacement Solutions", beginDrag, "", ".atrRulesHeader"),
           onClose: () => trigger("replacementsolutions", "closeDialog"),
         }, body), resizeCorners);
     }
@@ -1777,8 +2159,8 @@ const register = (moduleRegistry) => {
     const hideForScaleEditor = scaleEditorOpen && (scaleEditorOrigin === "main" || scaleEditorOrigin === "picker" || scaleEditorOrigin === "game-menu");
     return h("div", { className: "atrDialogPositioner", style: { ...style, display: open && !hideForScaleEditor ? "block" : "none" }, ref: dialogRef },
       h("section", { className: "atrFallbackPanel" },
-        h("header", { className: "atrDialogHeader", onMouseDown: beginDrag },
-          h("span", null, "Replacement Solutions"),
+        h("header", { className: "atrDialogFallbackHeader" },
+          createDialogHeader("Replacement Solutions", beginDrag, "", ".atrRulesHeader"),
           h("button", { className: "atrCloseButton", onMouseDown: (e) => e.stopPropagation(), onClick: () => trigger("replacementsolutions", "closeDialog"), title: "Close" }, "×")),
       body), resizeCorners);
   };
@@ -1808,6 +2190,7 @@ const register = (moduleRegistry) => {
     const scaledFontSize = Math.round(13 * fontSize) / 100 + "rem";
     const [dragPosition, setDragPosition] = React.useState(null);
     const dialogRef = React.useRef(null);
+    useDialogTitleAlignment(open, dialogRef);
     const catalog = React.useMemo(() => {
       try { return JSON.parse(catalogJson || "[]"); } catch (_) { return []; }
     }, [catalogJson]);
@@ -2039,10 +2422,6 @@ const register = (moduleRegistry) => {
       const trackStyle = kind === "alpha" ? { "--atr-alpha-color": hsbaToCss(baseColorHuePosition, baseColorSaturationPosition, baseColorBrightnessPosition, 1) } : undefined;
       return createSliderControl(label, h("div", { className: `atrColorSliderVisual atrColorSliderVisual-${kind}`, style: trackStyle }, element), Number(value).toFixed(2));
     };
-    const createSliderControl = (label, sliderElement, displayValue) => h("div", { className: "atrScaleControlRow" },
-      h("span", { className: "atrScaleControlLabel" }, label),
-      h("div", { className: "atrScaleSliderHost" }, sliderElement),
-      h("strong", { className: "atrScaleCurrentValue" }, displayValue));
     const scaleDisplayValue = roundSliderDisplayValue(sliderPosition).toFixed(2);
     const content = h("div", { className: "atrScaleDialogBody", style: { fontSize: scaledFontSize } },
       showSurfaceBaseColorSettings && GameColorPicker ? h(GameColorPicker, {
@@ -2061,7 +2440,7 @@ const register = (moduleRegistry) => {
           trigger("replacementsolutions", "setSurfaceBaseColorPreview", `${color.h},${color.s},${color.v},${color.a}`);
         },
       }) : null,
-      h("div", { className: "atrScaleSurfaceDetails" },
+      h("div", { className: "atrScaleSurfaceDetails", "data-dialog-title-align": true },
         makeSurfaceScaleDetails(surface, {
             scale: previewScale,
             edgeFadePercent: previewEdgeFade,
@@ -2085,7 +2464,7 @@ const register = (moduleRegistry) => {
           fontSize: scaledFontSize,
           tone: "blue",
         })));
-    const header = h("div", { className: "atrDialogHeader atrScaleDialogHeader", onMouseDownCapture: beginDrag }, "Surface Parameters");
+    const header = createDialogHeader("Surface Parameters", beginDrag, "atrScaleDialogHeader");
     return h("div", { className: "atrDialogPositioner atrScaleDialogPositioner", style: positionerStyle, ref: dialogRef, "aria-hidden": !open },
       ui.Panel
         ? h(ui.Panel, {
@@ -2100,7 +2479,9 @@ const register = (moduleRegistry) => {
   };
 
   moduleRegistry.append("GameTopLeft", ToolbarButton);
+  moduleRegistry.append("GameTopLeft", FountainJetToolbarButton);
   moduleRegistry.append("Game", Dialog);
+  moduleRegistry.append("Game", FountainJetDialog);
   moduleRegistry.append("Game", SurfacePicker);
   moduleRegistry.append("Game", SurfaceScaleDialog);
   moduleRegistry.append("Game", GameSurfaceMenuContextMenuBridge);

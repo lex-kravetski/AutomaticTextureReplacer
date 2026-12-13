@@ -2,6 +2,7 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 using Colossal.IO.AssetDatabase;
+using Colossal.Logging;
 using Colossal.UI;
 using Game.Tools;
 using Game.Common;
@@ -11,7 +12,6 @@ using Game.Rendering;
 using System;
 using System.IO;
 using System.Reflection;
-using System.Security.Cryptography;
 
 namespace AutomaticTextureReplacer
 {
@@ -21,13 +21,11 @@ namespace AutomaticTextureReplacer
     /// </summary>
     public sealed class Mod : IMod
     {
+        public static ILog Log { get; } = LogManager.GetLogger("ReplacementSolutions").SetShowsErrorsInUI(false);
         public static ReplacementSolutionsSettings Settings { get; private set; }
 
         public void OnLoad(UpdateSystem updateSystem)
         {
-            /* Log.Info("=== Replacement Solutions session started ==="); */
-            /* Log.InfoFormat("Replacement Solutions loaded assembly: location='{0}', version='{1}'", Assembly.GetExecutingAssembly().Location, Assembly.GetExecutingAssembly().GetName().Version); */
-
             bool migratedSettings = MigrateLegacySettingsFile();
             Settings = new ReplacementSolutionsSettings(this);
             Settings.RegisterInOptionsUI();
@@ -36,12 +34,6 @@ namespace AutomaticTextureReplacer
                 "ReplacementSolutions",
                 Settings,
                 new ReplacementSolutionsSettings(this));
-            if (Math.Abs(Settings.FountainWaterVfxPositionY - 0.75f) < 0.001f ||
-                Math.Abs(Settings.FountainWaterVfxPositionY - 0.5f) < 0.001f)
-            {
-                Settings.FountainWaterVfxPositionY = 0.51f;
-                Settings.ApplyAndSave();
-            }
             if (Settings.AlsoNewBuildings)
             {
                 // Older saves had one switch for both tabs. Preserve that choice

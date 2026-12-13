@@ -38,43 +38,6 @@ namespace AutomaticTextureReplacer
         [SettingsUISection("Fountain water")]
         public bool FountainWaterVfxInject { get; set; } = true;
 
-        // Position and rotation are in the fountain's local coordinates and update live.
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -5f, max = 5f, step = 0.05f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxPositionX { get; set; }
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -5f, max = 12f, step = 0.01f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxPositionY { get; set; } = 0.51f;
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -5f, max = 5f, step = 0.05f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxPositionZ { get; set; }
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -180f, max = 180f, step = 1f, unit = "degreeInteger")]
-        public float FountainWaterVfxRotationX { get; set; }
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -180f, max = 180f, step = 1f, unit = "degreeInteger")]
-        public float FountainWaterVfxRotationY { get; set; }
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = -180f, max = 180f, step = 1f, unit = "degreeInteger")]
-        public float FountainWaterVfxRotationZ { get; set; }
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = 0.25f, max = 4f, step = 0.05f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxHeight { get; set; } = 1f;
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = 0.1f, max = 4f, step = 0.05f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxSpread { get; set; } = 1f;
-
-        [SettingsUISection("Fountain water")]
-        [SettingsUISlider(min = 0.1f, max = 3f, step = 0.05f, unit = "floatSingleFraction")]
-        public float FountainWaterVfxIntensity { get; set; } = 1f;
-
         [SettingsUIHidden]
         public bool DialogOpen { get; set; }
 
@@ -140,6 +103,18 @@ namespace AutomaticTextureReplacer
         public int DialogHeight { get; set; } = -1;
 
         [SettingsUIHidden]
+        public int FountainJetDialogX { get; set; } = -1;
+
+        [SettingsUIHidden]
+        public int FountainJetDialogY { get; set; } = -1;
+
+        [SettingsUIHidden]
+        public int FountainJetDialogWidth { get; set; } = -1;
+
+        [SettingsUIHidden]
+        public int FountainJetDialogHeight { get; set; } = -1;
+
+        [SettingsUIHidden]
         public int SurfacePickerX { get; set; } = -1;
 
         [SettingsUIHidden]
@@ -198,6 +173,10 @@ namespace AutomaticTextureReplacer
             DialogY = -1;
             DialogWidth = -1;
             DialogHeight = -1;
+            FountainJetDialogX = -1;
+            FountainJetDialogY = -1;
+            FountainJetDialogWidth = -1;
+            FountainJetDialogHeight = -1;
             SurfacePickerX = -1;
             SurfacePickerY = -1;
             SurfacePickerWidth = -1;
@@ -222,15 +201,6 @@ namespace AutomaticTextureReplacer
             ShowRevertAllButton = false;
             ShowSurfaceBaseColorSettings = false;
             FountainWaterVfxInject = true;
-            FountainWaterVfxPositionX = 0f;
-            FountainWaterVfxPositionY = 0.51f;
-            FountainWaterVfxPositionZ = 0f;
-            FountainWaterVfxRotationX = 0f;
-            FountainWaterVfxRotationY = 0f;
-            FountainWaterVfxRotationZ = 0f;
-            FountainWaterVfxHeight = 1f;
-            FountainWaterVfxSpread = 1f;
-            FountainWaterVfxIntensity = 1f;
             ReplacementScope = "assets";
             ActiveMainTab = "surfaces";
             AlsoNewSurfaceBuildings = false;
@@ -280,24 +250,6 @@ namespace AutomaticTextureReplacer
                 { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.ShowSurfaceBaseColorSettings)), "Show Hue, Saturation, Brightness, and Alpha controls in Surface Parameters." },
                 { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxInject)), "Add water jet to Large Fountain 01" },
                 { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxInject)), "Attaches the custom water-jet graph to each built-in Large Fountain 01 prop. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxPositionX)), "Emitter local position X (m)" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxPositionX)), "Places the emitter on the fountain's local X axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxPositionY)), "Emitter local position Y (m)" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxPositionY)), "Places the emitter on the fountain's local Y axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxPositionZ)), "Emitter local position Z (m)" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxPositionZ)), "Places the emitter on the fountain's local Z axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxRotationX)), "Jet tilt X (degrees)" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxRotationX)), "Rotates the effect around the fountain's local X axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxRotationY)), "Jet rotation Y (degrees)" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxRotationY)), "Rotates the effect around the fountain's local Y axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxRotationZ)), "Jet tilt Z (degrees)" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxRotationZ)), "Rotates the effect around the fountain's local Z axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxHeight)), "Jet height scale" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxHeight)), "Scales the effect along its local vertical axis. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxSpread)), "Jet width / cone scale" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxSpread)), "Scales the spray horizontally to adjust its apparent width. Applies immediately." },
-                { m_Settings.GetOptionLabelLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxIntensity)), "Jet force" },
-                { m_Settings.GetOptionDescLocaleID(nameof(ReplacementSolutionsSettings.FountainWaterVfxIntensity)), "Scales the particle simulation rate and motion to adjust the apparent force. Applies immediately." },
             };
         }
 

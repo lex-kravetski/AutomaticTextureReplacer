@@ -30,6 +30,12 @@ namespace AutomaticTextureReplacer
         private const int FountainDiscoveryIntervalFrames = 120;
         private const float TreeWindAccelerationScale = 0.18f;
         private const string WindAccelerationProperty = "FountainWindAcceleration";
+        public const string FountainJetProfileId = "large-fountain-01.center";
+        private static readonly Dictionary<string, FountainJetConfiguration> s_Configurations =
+            new Dictionary<string, FountainJetConfiguration>(StringComparer.Ordinal)
+            {
+                [FountainJetProfileId] = FountainJetConfiguration.CreateDefault(),
+            };
 
         private EntityQuery m_PrefabQuery;
         private EntityQuery m_ExistingObjectQuery;
@@ -43,20 +49,61 @@ namespace AutomaticTextureReplacer
         private bool m_LastInjectEnabled;
         private int m_FountainDiscoveryCooldown;
         private int m_SearchCooldown;
-        private readonly Dictionary<Entity, VisualEffect> m_FountainEffects = new Dictionary<Entity, VisualEffect>();
+        private readonly Dictionary<Entity, FountainJetInstance> m_FountainEffects = new Dictionary<Entity, FountainJetInstance>();
         private readonly HashSet<Entity> m_FountainPrefabEntities = new HashSet<Entity>();
         private readonly List<Entity> m_EntitiesToRemove = new List<Entity>();
 
         private static bool InjectEnabled => Mod.Settings?.FountainWaterVfxInject ?? true;
-        private static float PositionX => Mod.Settings?.FountainWaterVfxPositionX ?? 0f;
-        private static float PositionY => Mod.Settings?.FountainWaterVfxPositionY ?? 0.51f;
-        private static float PositionZ => Mod.Settings?.FountainWaterVfxPositionZ ?? 0f;
-        private static float RotationX => Mod.Settings?.FountainWaterVfxRotationX ?? 0f;
-        private static float RotationY => Mod.Settings?.FountainWaterVfxRotationY ?? 0f;
-        private static float RotationZ => Mod.Settings?.FountainWaterVfxRotationZ ?? 0f;
-        private static float JetHeight => Mod.Settings?.FountainWaterVfxHeight ?? 1f;
-        private static float JetSpread => Mod.Settings?.FountainWaterVfxSpread ?? 1f;
-        private static float JetIntensity => Mod.Settings?.FountainWaterVfxIntensity ?? 1f;
+        private sealed class FountainJetInstance
+        {
+            public VisualEffect Effect;
+            public string ProfileId;
+        }
+
+        public static FountainJetConfiguration GetConfiguration(string profileId)
+        {
+            return s_Configurations.TryGetValue(profileId, out FountainJetConfiguration configuration)
+                ? configuration.Copy()
+                : FountainJetConfiguration.CreateDefault();
+        }
+
+        public static void SetConfiguration(string profileId, FountainJetConfiguration configuration)
+        {
+            if (string.IsNullOrEmpty(profileId) || configuration == null)
+                return;
+            FountainJetConfiguration copy = configuration.Copy();
+            copy.Clamp();
+            s_Configurations[profileId] = copy;
+        }
+
+        public void LogNearestFountainDistance()
+        {
+            Camera camera = Camera.main;
+            if (camera == null || m_FountainEffects.Count == 0)
+            {
+                Mod.Log.Info("Fountain camera distance unavailable: no camera or fountain instance.");
+                return;
+            }
+
+            float nearestDistance = float.MaxValue;
+            foreach (Entity fountain in m_FountainEffects.Keys)
+            {
+                if (!EntityManager.Exists(fountain) || !EntityManager.HasComponent<Game.Objects.Transform>(fountain))
+                    continue;
+                Game.Objects.Transform transform = EntityManager.GetComponentData<Game.Objects.Transform>(fountain);
+                float distance = Vector3.Distance(camera.transform.position, transform.m_Position);
+                nearestDistance = Mathf.Min(nearestDistance, distance);
+            }
+
+            Mod.Log.Info(nearestDistance == float.MaxValue
+                ? "Fountain camera distance unavailable: no live fountain instance."
+                : "Camera distance to nearest fountain instance: " + nearestDistance.ToString("F2") + " m");
+        }
+
+        public void LogFountainJetConfiguration(FountainJetConfiguration configuration)
+        {
+            Mod.Log.Info("Fountain Water Jet configuration: " + JsonUtility.ToJson(configuration));
+        }
 
         protected override void OnCreate()
         {
@@ -138,17 +185,13 @@ namespace AutomaticTextureReplacer
             string bundlePath = string.IsNullOrEmpty(assemblyDirectory)
                 ? null
                 : Path.Combine(assemblyDirectory, BundleName);
-
             if (!string.IsNullOrEmpty(bundlePath) && File.Exists(bundlePath))
             {
                 m_EffectBundle = AssetBundle.LoadFromFile(bundlePath);
                 m_EffectAsset = m_EffectBundle?.LoadAsset<VisualEffectAsset>(GraphAssetName);
             }
 
-            if (m_EffectAsset != null)
-                return true;
-
-            return false;
+            return m_EffectAsset != null;
         }
 
         private bool TryFindFountain()
@@ -202,18 +245,82 @@ namespace AutomaticTextureReplacer
                     if (!m_FountainPrefabEntities.Contains(prefabEntity))
                         continue;
 
-                    GameObject effectObject = new GameObject("Large Fountain Water Jet")
-                    {
-                        hideFlags = HideFlags.HideAndDontSave,
-                    };
-                    VisualEffect effect = effectObject.AddComponent<VisualEffect>();
-                    effect.visualEffectAsset = m_EffectAsset;
-                    effect.Reinit();
-                    effect.Play();
-                    effect.playRate = 0f;
-                    m_FountainEffects.Add(entity, effect);
+                    CreateFountainJet(entity, FountainJetProfileId);
                 }
             }
+        }
+
+        private void CreateFountainJet(Entity fountain, string profileId)
+        {
+            GameObject effectObject = new GameObject("Fountain Water Jet - " + profileId)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            VisualEffect effect = effectObject.AddComponent<VisualEffect>();
+            effect.visualEffectAsset = m_EffectAsset;
+            effect.Reinit();
+            effect.Play();
+            effect.playRate = 0f;
+            m_FountainEffects.Add(fountain, new FountainJetInstance
+            {
+                Effect = effect,
+                ProfileId = profileId,
+            });
+        }
+
+        private static void ApplyJetConfiguration(VisualEffect effect, FountainJetConfiguration configuration,
+            Game.Objects.Transform fountainTransform)
+        {
+            SetFloat(effect, "FountainJetSpeed", configuration.InitialSpeed);
+            SetFloat(effect, "FountainJetConeAngle", configuration.ConeAngle * Mathf.Deg2Rad);
+            SetFloat(effect, "FountainDropletSize", configuration.ParticleSize);
+            // VFX Graph angle attributes are degrees, so angularVelocityZ is degrees per second.
+            SetFloat(effect, "FountainDropletMaxAngularSpeed", configuration.MaxAngularSpeed);
+            SetVector3(effect, "FountainJetSourcePosition", new Vector3(
+                configuration.PositionX, configuration.PositionY, configuration.PositionZ));
+            quaternion coneRotation = quaternion.EulerXYZ(math.radians(new float3(
+                configuration.RotationX, configuration.RotationY, configuration.RotationZ)));
+            Quaternion coneRotationUnity = ToUnityQuaternion(coneRotation);
+            SetVector3(effect, "FountainJetBasisX", coneRotationUnity * Vector3.right);
+            SetVector3(effect, "FountainJetBasisY", coneRotationUnity * Vector3.up);
+            SetVector3(effect, "FountainJetBasisZ", coneRotationUnity * Vector3.forward);
+            SetFloat(effect, "FountainParticleRate", configuration.ParticlesPerSecond);
+            Vector3 worldCutoffPoint = fountainTransform.m_Position +
+                math.rotate(fountainTransform.m_Rotation, new float3(0f, configuration.CutoffPlaneY, 0f));
+            Vector3 worldCutoffNormal = ToUnityQuaternion(fountainTransform.m_Rotation) * Vector3.up;
+            UnityEngine.Transform effectTransform = effect.transform;
+            Vector3 cutoffLocalPoint = effectTransform.InverseTransformPoint(worldCutoffPoint);
+            Vector3 cutoffLocalNormal = effectTransform.InverseTransformDirection(worldCutoffNormal).normalized;
+            SetVector3(effect, "FountainJetCutoffNormal", cutoffLocalNormal);
+            float cutoffDistance = Vector3.Dot(cutoffLocalPoint, cutoffLocalNormal);
+            SetFloat(effect, "FountainJetCutoffDistance", cutoffDistance);
+            SetFloat(effect, "FountainJetKillDistance", cutoffDistance - 0.5f);
+
+            Vector3 worldSafetyPoint = fountainTransform.m_Position +
+                math.rotate(fountainTransform.m_Rotation, new float3(0f, -0.5f, 0f));
+            Vector3 worldSafetyNormal = ToUnityQuaternion(fountainTransform.m_Rotation) * Vector3.up;
+            Vector3 safetyLocalPoint = effectTransform.InverseTransformPoint(worldSafetyPoint);
+            Vector3 safetyLocalNormal = effectTransform.InverseTransformDirection(worldSafetyNormal).normalized;
+            SetVector3(effect, "FountainSafetyPlaneNormal", safetyLocalNormal);
+            SetFloat(effect, "FountainSafetyPlaneDistance", Vector3.Dot(safetyLocalPoint, safetyLocalNormal));
+            SetFloat(effect, "FountainFoamOpacity", configuration.FoamOpacity);
+            SetFloat(effect, "FountainSplashSpeed", configuration.SplashSpeed);
+            SetFloat(effect, "FountainSplashConeAngle", configuration.SplashConeAngle * Mathf.Deg2Rad);
+            SetFloat(effect, "FountainSplashSizeMultiplier", configuration.SplashSizeMultiplier / 0.04f);
+            if (effect.HasUInt("FountainSplashCount"))
+                effect.SetUInt("FountainSplashCount", (uint)configuration.SplashCount);
+        }
+
+        private static void SetFloat(VisualEffect effect, string name, float value)
+        {
+            if (effect.HasFloat(name))
+                effect.SetFloat(name, value);
+        }
+
+        private static void SetVector3(VisualEffect effect, string name, Vector3 value)
+        {
+            if (effect.HasVector3(name))
+                effect.SetVector3(name, value);
         }
 
         private void UpdateFountainEffects()
@@ -233,14 +340,12 @@ namespace AutomaticTextureReplacer
             float gamePlayRate = simulationPaused
                 ? 0f
                 : m_RenderingSystem.frameDelta / math.max(1e-6f, deltaTime * 60f);
-            quaternion localRotation = quaternion.EulerXYZ(
-                math.radians(new float3(RotationX, RotationY, RotationZ)));
-
             m_EntitiesToRemove.Clear();
-            foreach (KeyValuePair<Entity, VisualEffect> item in m_FountainEffects)
+            foreach (KeyValuePair<Entity, FountainJetInstance> item in m_FountainEffects)
             {
                 Entity entity = item.Key;
-                VisualEffect effect = item.Value;
+                FountainJetInstance jet = item.Value;
+                VisualEffect effect = jet.Effect;
                 if (!EntityManager.Exists(entity) || EntityManager.HasComponent<Deleted>(entity) || effect == null)
                 {
                     if (effect != null)
@@ -250,23 +355,26 @@ namespace AutomaticTextureReplacer
                 }
 
                 Game.Objects.Transform fountainTransform = EntityManager.GetComponentData<Game.Objects.Transform>(entity);
-                float3 localPosition = new float3(PositionX, PositionY, PositionZ);
-                float3 worldPosition = fountainTransform.m_Position + math.rotate(fountainTransform.m_Rotation, localPosition);
-                quaternion worldRotation = math.mul(fountainTransform.m_Rotation, localRotation);
-
+                FountainJetConfiguration configuration = GetConfiguration(jet.ProfileId);
                 UnityEngine.Transform effectTransform = effect.transform;
-                effectTransform.SetPositionAndRotation(worldPosition, worldRotation);
-                effectTransform.localScale = new Vector3(JetSpread, JetHeight, JetSpread);
-                UpdateFountainWindInput(effect, worldRotation, worldWindAcceleration);
+                Vector3 fountainPosition = fountainTransform.m_Position;
+
+                effectTransform.SetPositionAndRotation(fountainPosition, ToUnityQuaternion(fountainTransform.m_Rotation));
+                effectTransform.localScale = Vector3.one;
+                ApplyJetConfiguration(effect, configuration, fountainTransform);
+
+                SetVector3(effect, "FountainGravityAcceleration",
+                    effectTransform.InverseTransformDirection(Vector3.down * 9.81f));
+                UpdateFountainWindInput(effect, fountainTransform.m_Rotation, worldWindAcceleration);
 
                 bool withinLod = !canCullByDistance ||
-                    Vector3.Distance(cameraPosition, worldPosition) <= LodDistance;
+                    Vector3.Distance(cameraPosition, fountainPosition) <= LodDistance;
                 if (effect.gameObject.activeSelf != withinLod)
                     effect.gameObject.SetActive(withinLod);
 
                 if (withinLod)
                 {
-                    effect.playRate = gamePlayRate * JetIntensity;
+                    effect.playRate = gamePlayRate;
                 }
             }
 
@@ -277,11 +385,8 @@ namespace AutomaticTextureReplacer
         private void UpdateFountainWindInput(VisualEffect effect, quaternion worldRotation,
             Vector3 worldWindAcceleration)
         {
-            Vector3 graphScale = new Vector3(Mathf.Max(0.001f, JetSpread), Mathf.Max(0.001f, JetHeight), Mathf.Max(0.001f, JetSpread));
             Quaternion inverseWorldRotation = Quaternion.Inverse(ToUnityQuaternion(worldRotation));
             Vector3 localAcceleration = inverseWorldRotation * worldWindAcceleration;
-            localAcceleration = new Vector3(localAcceleration.x / graphScale.x,
-                localAcceleration.y / graphScale.y, localAcceleration.z / graphScale.z);
             effect.SetVector3(WindAccelerationProperty, localAcceleration);
         }
 
@@ -313,8 +418,9 @@ namespace AutomaticTextureReplacer
 
         private void DestroyAllFountainEffects()
         {
-            foreach (VisualEffect effect in m_FountainEffects.Values)
+            foreach (FountainJetInstance jet in m_FountainEffects.Values)
             {
+                VisualEffect effect = jet.Effect;
                 if (effect != null)
                     UnityEngine.Object.Destroy(effect.gameObject);
             }
