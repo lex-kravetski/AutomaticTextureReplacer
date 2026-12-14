@@ -7,7 +7,7 @@ namespace AutomaticTextureReplacer
     public sealed class FountainJetConfiguration
     {
         public float PositionX;
-        public float PositionY = 0.51f;
+        public float PositionY = 0.65f;
         public float PositionZ;
         public float RotationX;
         public float RotationY;
@@ -17,7 +17,6 @@ namespace AutomaticTextureReplacer
         public float ParticleSize = 1f;
         public float MaxAngularSpeed = 360f;
         public float Density = 1f;
-        public float CutoffPlaneY = 0.8f;
         public float FoamOpacity = 0.1f;
         public int DropletCount = 12;
         public float DropletSpeed = 3.5f;
@@ -40,7 +39,6 @@ namespace AutomaticTextureReplacer
             ParticleSize = Mathf.Clamp(ParticleSize, 0.1f, 5f);
             MaxAngularSpeed = Mathf.Clamp(MaxAngularSpeed, 0f, 1440f);
             Density = Mathf.Clamp(Density, 0f, 10f);
-            CutoffPlaneY = Mathf.Clamp(CutoffPlaneY, -2f, 20f);
             FoamOpacity = Mathf.Clamp01(FoamOpacity);
             DropletCount = Mathf.Clamp(DropletCount, 0, 100);
             DropletSpeed = Mathf.Clamp(DropletSpeed, 0f, 20f);

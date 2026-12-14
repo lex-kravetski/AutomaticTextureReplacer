@@ -19,9 +19,11 @@ public static class FountainVfxBundleBuilder
     private const string PipelineAssetPath = "Assets/Settings/FountainAuthoringHDRP.asset";
     private const string BundleName = "fountainwaterjet";
     private const string DefaultParticleTextureGuid = "276d9e395ae18fe40a9b4988549f2349";
-    private const float FountainWaterSurfaceY = 0.5f;
-    private const float FountainJetOriginY = 0.51f;
-    private const float ImpactPlaneLocalY = FountainWaterSurfaceY - FountainJetOriginY;
+    private const float FountainJetOriginY = 0.65f;
+    // The impact plane sits just above the ground.
+    private const float SafetyPlaneLocalY = 0.1f;
+    // Keep the emitted splash slightly above the ground plane.
+    private const float ImpactEffectLocalY = 0.1f;
 
     [MenuItem("Tools/Fountain VFX/Build graph bundle")]
     public static void BuildFromMenu()
@@ -397,9 +399,19 @@ public static class FountainVfxBundleBuilder
         EnsureVectorParameter(graph, "FountainGravityAcceleration", new Vector3(0f, -9.81f, 0f));
         LinkParameterToSlot(graph, "FountainGravityAcceleration", GetInputSlots(gravity).Cast<object>().First());
         RemoveContextBlocks(updateContext, "UnityEditor.VFX.Block.KillAABox");
-        EnsureCrossingCutoffKillBlock(graph, updateContext, addChild, "fountain-jet-cutoff-kill");
+        EnsurePropMeshCollisionBlock(graph, updateContext, addChild, "fountain-jet-prop-collision");
+        // TEMPORARY DIAGNOSTIC: test jet particles against the prop SDF alone.
+        // EnsurePlaneImpactKillBlock(graph, updateContext, "fountain-jet-plane-impact");
+        DisableImpactPlane(graph, updateContext, "fountain-jet-plane-impact");
         RemoveGraphParameter(graph, "FountainJetKillBoxCenter");
         RemoveGraphParameter(graph, "FountainSplashKillBoxCenter");
+        RemoveGraphParameter(graph, "FountainJetCutoffNormal");
+        RemoveGraphParameter(graph, "FountainJetCutoffDistance");
+        RemoveGraphParameter(graph, "FountainJetKillDistance");
+        RemoveGraphParameter(graph, "FountainSafetyPlaneNormal");
+        RemoveGraphParameter(graph, "FountainSafetyPlaneDistance");
+        RemoveGraphParameter(graph, "FountainSplashFoamPlaneY");
+        RemoveObsoleteCutoffNodes(graph, updateContext, "fountain-jet-cutoff-kill");
         EnsureVectorParameter(graph, "FountainWindAcceleration", Vector3.zero);
         EnsureWindForceBlock(graph, updateContext, blockBaseType);
 
@@ -459,7 +471,7 @@ public static class FountainVfxBundleBuilder
         // expected flight so it never shapes the visible trajectory.
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "lifetime", 0,
             new Vector3(10000f, 0f, 0f), new Vector3(10000f, 0f, 0f));
-        EnsureWasAboveCutoffInitializeAttribute(initialize, blockBaseType, addChild);
+        RemoveBlocksWithAttribute(initialize, "UnityEditor.VFX.Block.SetCustomAttribute", "fountainClearedImpactPlane");
         // Keep the earlier per-particle speed spread (9.8 to 17.15 m/s) while
         // exposing its maximum as the adjustable launch-speed value.
         ConfigurePerParticleConeVelocity(graph, initialize, "fountain-jet", 2f, 9.8f, 17.15f,
@@ -718,86 +730,199 @@ public static class FountainVfxBundleBuilder
         return block;
     }
 
-    private static void EnsureWasAboveCutoffInitializeAttribute(object context, Type blockBaseType, MethodInfo addChild)
+    private static void EnsurePropMeshCollisionBlock(object graph, object context, MethodInfo addChild, string label)
     {
-        const string attributeName = "fountainWasAboveCutoff";
-        const string blockTypeName = "UnityEditor.VFX.Block.SetCustomAttribute";
-        Type type = blockBaseType.Assembly.GetType(blockTypeName);
+        string blockTypeName = "UnityEditor.VFX.Block.CollisionSDF";
+        Type blockType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), blockTypeName);
         object block = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().FirstOrDefault(child =>
             child.GetType().FullName == blockTypeName &&
-            string.Equals(FindField(child.GetType(), "attribute")?.GetValue(child) as string,
-                attributeName, StringComparison.Ordinal));
+            string.Equals(((UnityEngine.Object)child).name, label, StringComparison.Ordinal));
         if (block == null)
         {
-            block = ScriptableObject.CreateInstance(type);
-            FindField(type, "attribute").SetValue(block, attributeName);
-            FieldInfo composition = FindField(type, "Composition");
-            composition.SetValue(block, Enum.Parse(composition.FieldType, "Overwrite"));
-            FieldInfo random = FindField(type, "Random");
-            random.SetValue(block, Enum.Parse(random.FieldType, "Off"));
-            FieldInfo attributeType = FindField(type, "AttributeType");
-            attributeType.SetValue(block, Enum.Parse(attributeType.FieldType, "Float"));
-            type.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
+            block = ScriptableObject.CreateInstance(blockType);
+            ((UnityEngine.Object)block).name = label;
+            blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
             addChild.Invoke(context, new object[] { block, -1, true });
         }
 
-        object valueSlot = GetInputSlots(block).Cast<object>().FirstOrDefault();
-        if (valueSlot == null || GetSlotValueType(valueSlot) != typeof(float))
-            throw new InvalidOperationException("The fountain cutoff state attribute has no float input.");
-        valueSlot.GetType().GetProperty("value").SetValue(valueSlot, 0f);
+        FieldInfo mode = FindField(blockType, "mode");
+        if (mode?.FieldType.IsEnum == true)
+            mode.SetValue(block, Enum.Parse(mode.FieldType, "Solid"));
+        FieldInfo radiusMode = FindField(blockType, "radiusMode");
+        if (radiusMode?.FieldType.IsEnum == true)
+            radiusMode.SetValue(block, Enum.Parse(radiusMode.FieldType, "None"));
+        blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
+        LinkParameterToSlot(graph, "FountainPropDistanceField", FindInputSlot(block, "DistanceField"));
+        LinkParameterToSlot(graph, "FountainPropFieldTransform", FindInputSlot(block, "FieldTransform"));
+        SetInputValue(FindInputSlot(block, "Bounce"), 0f);
+        SetInputValue(FindInputSlot(block, "Friction"), 0f);
+        SetInputValue(FindInputSlot(block, "LifetimeLoss"), 1f);
         EditorUtility.SetDirty((UnityEngine.Object)block);
     }
 
-    private static void EnsureCrossingCutoffKillBlock(object graph, object context, MethodInfo addChild, string label)
+    private static void EnsurePlaneImpactKillBlock(object graph, object context, string label)
     {
-        string prefix = label;
-        object position = EnsureAttributeParameter(graph, prefix + "-position", "position", "xyz");
-        object cutoffDot = EnsureOperator(graph, "UnityEditor.VFX.Operator.DotProduct", prefix + "-cutoff-dot");
-        object safetyDot = EnsureOperator(graph, "UnityEditor.VFX.Operator.DotProduct", prefix + "-safety-dot");
-        object cutoffAbove = EnsureCompare(graph, prefix + "-above-cutoff", "Greater");
-        object belowKillPlane = EnsureCompare(graph, prefix + "-below-cutoff", "LessOrEqual");
-        object wasAbove = EnsureCustomAttributeParameter(graph, prefix + "-was-above", "fountainWasAboveCutoff");
-        object wasAboveCompare = EnsureCompare(graph, prefix + "-was-already-above", "Greater");
-        object everAbove = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalOr", prefix + "-ever-above");
-        object stateFloat = EnsureOperator(graph, "UnityEditor.VFX.Operator.Branch", prefix + "-state-float");
-        object belowSafety = EnsureCompare(graph, prefix + "-below-safety", "Less");
-        object crossedCutoff = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalAnd", prefix + "-crossed-cutoff");
-        object kill = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalOr", prefix + "-kill-condition");
-        object alive = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalNot", prefix + "-alive-value");
+        string obsoleteSafetyLabel = label == "fountain-jet-plane-impact"
+            ? "fountain-jet-safety-kill"
+            : "fountain-splash-safety-kill";
+        RemoveContextBlockByLabel(context, obsoleteSafetyLabel + "-kill-particle");
+        RemoveGraphChildrenByPrefix(graph, obsoleteSafetyLabel + "-");
+        RemoveBlocksWithAttribute(context, "UnityEditor.VFX.Block.SetCustomAttribute", "fountainClearedImpactPlane");
+        string[] obsoleteStatePrefixes =
+        {
+            label + "-above-plane",
+            label + "-was-above-plane",
+            label + "-has-cleared-impact-plane",
+            label + "-cleared-impact-plane-state",
+            label + "-remember-cleared-impact-plane",
+            label + "-below-plane-after-clearing",
+        };
+        foreach (string prefix in obsoleteStatePrefixes)
+            RemoveGraphChildrenByPrefix(graph, prefix);
 
-        LinkVfxSlots(GetOutputSlot(position), FindInputSlot(cutoffDot, "a"));
-        LinkParameterToSlot(graph, "FountainJetCutoffNormal", FindInputSlot(cutoffDot, "b"));
-        LinkVfxSlots(GetOutputSlot(cutoffDot), FindInputSlot(cutoffAbove, "left"));
-        LinkParameterToSlot(graph, "FountainJetCutoffDistance", FindInputSlot(cutoffAbove, "right"));
-        LinkVfxSlots(GetOutputSlot(cutoffDot), FindInputSlot(belowKillPlane, "left"));
-        LinkParameterToSlot(graph, "FountainJetKillDistance", FindInputSlot(belowKillPlane, "right"));
+        object positionY = EnsureAttributeParameter(graph, label + "-position-y", "position", "y");
+        object belowPlane = EnsureCompare(graph, label + "-below-plane", "LessOrEqual");
+        LinkVfxSlots(GetOutputSlot(positionY), FindInputSlot(belowPlane, "left"));
+        SetInputValue(FindInputSlot(belowPlane, "right"), SafetyPlaneLocalY);
 
-        LinkVfxSlots(GetOutputSlot(wasAbove), FindInputSlot(wasAboveCompare, "left"));
-        SetInputValue(FindInputSlot(wasAboveCompare, "right"), 0.5f);
-        LinkVfxSlots(GetOutputSlot(wasAboveCompare), FindInputSlot(everAbove, "a"));
-        LinkVfxSlots(GetOutputSlot(cutoffAbove), FindInputSlot(everAbove, "b"));
-        LinkVfxSlots(GetOutputSlot(everAbove), FindInputSlot(stateFloat, "predicate"));
-        SetInputValue(FindInputSlot(stateFloat, "True"), 1f);
-        SetInputValue(FindInputSlot(stateFloat, "False"), 0f);
+        object velocityY = EnsureAttributeParameter(graph, label + "-velocity-y", "velocity", "y");
+        object descending = EnsureCompare(graph, label + "-descending", "Less");
+        LinkVfxSlots(GetOutputSlot(velocityY), FindInputSlot(descending, "left"));
+        SetInputValue(FindInputSlot(descending, "right"), 0f);
 
-        LinkVfxSlots(GetOutputSlot(position), FindInputSlot(safetyDot, "a"));
-        LinkParameterToSlot(graph, "FountainSafetyPlaneNormal", FindInputSlot(safetyDot, "b"));
-        LinkVfxSlots(GetOutputSlot(safetyDot), FindInputSlot(belowSafety, "left"));
-        LinkParameterToSlot(graph, "FountainSafetyPlaneDistance", FindInputSlot(belowSafety, "right"));
-        LinkVfxSlots(GetOutputSlot(everAbove), FindInputSlot(crossedCutoff, "a"));
-        LinkVfxSlots(GetOutputSlot(belowKillPlane), FindInputSlot(crossedCutoff, "b"));
-        LinkVfxSlots(GetOutputSlot(belowSafety), FindInputSlot(kill, "a"));
-        LinkVfxSlots(GetOutputSlot(crossedCutoff), FindInputSlot(kill, "b"));
-        LinkVfxSlots(GetOutputSlot(kill), FindInputSlot(alive, "a"));
+        // A prop mesh hit sets age to at least lifetime in CollisionSDF. Keep that
+        // impact at its SDF contact point instead of snapping it to the ground plane.
+        object age = EnsureAttributeParameter(graph, label + "-age", "age", "x");
+        object lifetime = EnsureAttributeParameter(graph, label + "-lifetime", "lifetime", "x");
+        object notMeshImpact = EnsureCompare(graph, label + "-not-mesh-impact", "Less");
+        LinkVfxSlots(GetOutputSlot(age), FindInputSlot(notMeshImpact, "left"));
+        LinkVfxSlots(GetOutputSlot(lifetime), FindInputSlot(notMeshImpact, "right"));
 
-        EnsureCustomAttributeSetter(context, prefix + "-remember-above", "Overwrite", GetOutputSlot(stateFloat));
-        EnsureAliveSetter(context, prefix + "-kill-particle", GetOutputSlot(alive));
+        object planeImpact = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalAnd", label + "-plane-impact");
+        object belowAndDescending = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalAnd",
+            label + "-below-and-descending");
+        LinkVfxSlots(GetOutputSlot(belowPlane), FindInputSlot(belowAndDescending, "a"));
+        LinkVfxSlots(GetOutputSlot(descending), FindInputSlot(belowAndDescending, "b"));
+        LinkVfxSlots(GetOutputSlot(belowAndDescending), FindInputSlot(planeImpact, "a"));
+        LinkVfxSlots(GetOutputSlot(notMeshImpact), FindInputSlot(planeImpact, "b"));
 
-        EnsureVectorParameter(graph, "FountainJetCutoffNormal", Vector3.up);
-        EnsureFloatParameter(graph, "FountainJetCutoffDistance", ImpactPlaneLocalY);
-        EnsureFloatParameter(graph, "FountainJetKillDistance", ImpactPlaneLocalY - 0.5f);
-        EnsureVectorParameter(graph, "FountainSafetyPlaneNormal", Vector3.up);
-        EnsureFloatParameter(graph, "FountainSafetyPlaneDistance", 0f);
+        object currentY = EnsureAttributeParameter(graph, label + "-current-y", "position", "y");
+        object replacementY = EnsureOperator(graph, "UnityEditor.VFX.Operator.Branch", label + "-replacement-y");
+        MethodInfo setOperandType = replacementY.GetType().GetMethod("SetOperandType", new[] { typeof(Type) });
+        if (setOperandType == null)
+            throw new InvalidOperationException("Unity VFX Graph Branch operator cannot create a float plane position.");
+        setOperandType.Invoke(replacementY, new object[] { typeof(float) });
+        replacementY.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(replacementY, new object[] { false });
+        LinkVfxSlots(GetOutputSlot(planeImpact), FindInputSlot(replacementY, "predicate"));
+        SetInputValue(FindInputSlot(replacementY, "True"), ImpactEffectLocalY);
+        LinkVfxSlots(GetOutputSlot(currentY), FindInputSlot(replacementY, "False"));
+
+        object planePosition = EnsureOperator(graph, "UnityEditor.VFX.Operator.AppendVector", label + "-plane-position");
+        ConfigureThreeFloatAppend(planePosition);
+        object[] positionInputs = GetInputSlots(planePosition).Cast<object>().ToArray();
+        SetInputValue(positionInputs[0], 0f);
+        LinkVfxSlots(GetOutputSlot(replacementY), positionInputs[1]);
+        SetInputValue(positionInputs[2], 0f);
+
+        object positionSetter = EnsureAttributeSetterBlock(context, label + "-set-plane-y",
+            "position", custom: false, "Overwrite");
+        Type setterType = positionSetter.GetType();
+        FindField(setterType, "Source").SetValue(positionSetter,
+            Enum.Parse(FindField(setterType, "Source").FieldType, "Slot"));
+        FindField(setterType, "Random").SetValue(positionSetter,
+            Enum.Parse(FindField(setterType, "Random").FieldType, "Off"));
+        FindField(setterType, "channels").SetValue(positionSetter,
+            Enum.Parse(FindField(setterType, "channels").FieldType, "Y"));
+        setterType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(positionSetter, new object[] { false });
+        object positionSlot = FindInputSlot(positionSetter, "Position");
+        if (positionSlot == null || GetSlotValueType(positionSlot).FullName != "UnityEditor.VFX.Position")
+            throw new InvalidOperationException("The prop plane impact block has no Position input.");
+        LinkOperatorOutput(planePosition, positionSetter, positionSlot);
+
+        object currentAlive = EnsureAttributeParameter(graph, label + "-current-alive", "alive", "x");
+        object keepAlive = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalAnd", label + "-keep-alive");
+        LinkVfxSlots(GetOutputSlot(currentAlive), FindInputSlot(keepAlive, "a"));
+        object noPlaneImpact = EnsureOperator(graph, "UnityEditor.VFX.Operator.LogicalNot", label + "-no-plane-impact");
+        LinkVfxSlots(GetOutputSlot(planeImpact), FindInputSlot(noPlaneImpact, "a"));
+        LinkVfxSlots(GetOutputSlot(noPlaneImpact), FindInputSlot(keepAlive, "b"));
+        EnsureAliveSetter(context, label + "-kill-particle", GetOutputSlot(keepAlive));
+    }
+
+    private static void DisableImpactPlane(object graph, object context, string label)
+    {
+        RemoveContextBlockByLabel(context, label + "-set-plane-y");
+        RemoveContextBlockByLabel(context, label + "-kill-particle");
+        RemoveGraphChildrenByPrefix(graph, label + "-");
+    }
+
+    private static void RemoveObsoleteCutoffNodes(object graph, object context, string prefix)
+    {
+        RemoveContextBlockByLabel(context, prefix + "-kill-particle");
+        RemoveContextBlockByLabel(context, prefix + "-remember-above");
+        RemoveBlocksWithAttribute(context, "UnityEditor.VFX.Block.SetCustomAttribute", "fountainWasAboveCutoff");
+        string[] suffixes =
+        {
+            "-position", "-cutoff-dot", "-safety-dot", "-above-cutoff", "-below-cutoff",
+            "-was-above", "-was-already-above", "-ever-above", "-state-float",
+            "-below-safety", "-crossed-cutoff", "-kill-condition", "-alive-value",
+        };
+        Type parameterType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), "UnityEditor.VFX.VFXParameter");
+        foreach (object child in (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>().ToArray())
+        {
+            if (!(child is UnityEngine.Object unityObject) ||
+                !suffixes.Any(suffix => string.Equals(unityObject.name, prefix + suffix, StringComparison.Ordinal)))
+                continue;
+            if (parameterType != null && parameterType.IsInstanceOfType(child))
+            {
+                foreach (object output in GetOutputSlots(child).Cast<object>())
+                    output.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(output, new object[] { true });
+            }
+            else
+            {
+                foreach (object slot in GetInputSlots(child).Cast<object>().Concat(GetOutputSlots(child).Cast<object>()))
+                    slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+            }
+            RemoveGraphChild(graph, child);
+        }
+    }
+
+    private static void RemoveGraphChildrenByPrefix(object graph, string prefix)
+    {
+        Type parameterType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), "UnityEditor.VFX.VFXParameter");
+        foreach (object child in (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>().ToArray())
+        {
+            if (!(child is UnityEngine.Object unityObject) ||
+                !unityObject.name.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+            if (parameterType != null && parameterType.IsInstanceOfType(child))
+            {
+                foreach (object output in GetOutputSlots(child).Cast<object>())
+                    output.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(output, new object[] { true });
+            }
+            else
+            {
+                foreach (object slot in GetInputSlots(child).Cast<object>().Concat(GetOutputSlots(child).Cast<object>()))
+                    slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+            }
+            RemoveGraphChild(graph, child);
+        }
+    }
+
+    private static void RemoveBlocksWithAttribute(object context, string blockTypeName, string attributeName)
+    {
+        foreach (object block in (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().Where(child =>
+            child.GetType().FullName == blockTypeName &&
+            string.Equals(FindField(child.GetType(), "attribute")?.GetValue(child) as string,
+                attributeName, StringComparison.Ordinal)).ToArray())
+        {
+            foreach (object slot in GetInputSlots(block).Cast<object>().Concat(GetOutputSlots(block).Cast<object>()))
+                slot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(slot, new object[] { true });
+            MethodInfo removeChild = context.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(method => method.Name == "RemoveChild" && method.GetParameters().Length == 2);
+            removeChild?.Invoke(context, new object[] { block, false });
+        }
     }
 
     private static object EnsureOperator(object graph, string typeName, string label)
@@ -836,16 +961,6 @@ public static class FountainVfxBundleBuilder
         return parameter;
     }
 
-    private static object EnsureCustomAttributeParameter(object graph, string label, string attribute)
-    {
-        object parameter = EnsureOperator(graph, "UnityEditor.VFX.GetCustomAttribute", label);
-        FindField(parameter.GetType(), "attribute").SetValue(parameter, attribute);
-        FieldInfo attributeType = FindField(parameter.GetType(), "AttributeType");
-        attributeType.SetValue(parameter, Enum.Parse(attributeType.FieldType, "Float"));
-        parameter.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(parameter, new object[] { false });
-        return parameter;
-    }
-
     private static object GetOutputSlot(object model)
     {
         return GetOutputSlots(model).Cast<object>().FirstOrDefault();
@@ -868,12 +983,6 @@ public static class FountainVfxBundleBuilder
         if (slot == null || GetSlotValueType(slot) != value.GetType())
             throw new InvalidOperationException("A fountain cutoff operator input has an unexpected value type.");
         slot.GetType().GetProperty("value").SetValue(slot, value);
-    }
-
-    private static void EnsureCustomAttributeSetter(object context, string label, string composition, object valueOutput)
-    {
-        object block = EnsureAttributeSetterBlock(context, label, "fountainWasAboveCutoff", custom: true, composition);
-        LinkVfxSlots(valueOutput, GetInputSlots(block).Cast<object>().FirstOrDefault());
     }
 
     private static void EnsureAliveSetter(object context, string label, object valueOutput)
@@ -984,10 +1093,15 @@ public static class FountainVfxBundleBuilder
 
     private static void LinkParameterToSlot(object graph, string parameterName, object inputSlot)
     {
+        if (inputSlot == null)
+            throw new InvalidOperationException("Could not find the VFX input slot for '" + parameterName + "'.");
         Type slotType = GetSlotValueType(inputSlot);
         object defaultValue = slotType == typeof(float) ? (object)0f :
             slotType == typeof(uint) ? 0u :
-            slotType == typeof(Vector3) || slotType.FullName == "UnityEditor.VFX.Vector" ? (object)Vector3.zero : null;
+            slotType == typeof(Vector3) || slotType.FullName == "UnityEditor.VFX.Vector" ? (object)Vector3.zero :
+            slotType == typeof(Texture3D) ? GetDefaultSdfTexture() :
+            slotType == typeof(Matrix4x4) || slotType.FullName == "UnityEditor.VFX.OrientedBox"
+                ? (object)Matrix4x4.identity : null;
         if (defaultValue == null)
             throw new InvalidOperationException("Unsupported exposed VFX parameter type: " + slotType.FullName);
         Type parameterType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), "UnityEditor.VFX.VFXParameter");
@@ -997,7 +1111,8 @@ public static class FountainVfxBundleBuilder
                 parameterName, StringComparison.Ordinal));
         if (parameter == null)
             parameter = EnsureParameter(graph, parameterName,
-                slotType.FullName == "UnityEditor.VFX.Vector" ? typeof(Vector3) : slotType, defaultValue);
+                slotType.FullName == "UnityEditor.VFX.Vector" ? typeof(Vector3) :
+                slotType.FullName == "UnityEditor.VFX.OrientedBox" ? typeof(Matrix4x4) : slotType, defaultValue);
         object outputSlot = GetOutputSlots(parameter).Cast<object>().FirstOrDefault();
         MethodInfo link = inputSlot.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
             .FirstOrDefault(method => method.Name == "Link" && method.GetParameters().Length == 2 &&
@@ -1007,6 +1122,17 @@ public static class FountainVfxBundleBuilder
         inputSlot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(inputSlot, new object[] { true });
         if (!(bool)link.Invoke(inputSlot, new object[] { outputSlot, true }))
             throw new InvalidOperationException("Could not connect VFX property '" + parameterName + "'.");
+    }
+
+    private static Texture3D GetDefaultSdfTexture()
+    {
+        Type resourcesType = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), "UnityEditor.VFX.VFXResources");
+        object defaults = resourcesType?.GetProperty("defaultResources", BindingFlags.Public | BindingFlags.Static)
+            ?.GetValue(null);
+        Texture3D texture = defaults?.GetType().GetProperty("signedDistanceField")?.GetValue(defaults) as Texture3D;
+        if (texture == null)
+            throw new InvalidOperationException("Unity VFX Graph has no default 3D SDF texture.");
+        return texture;
     }
 
     private static object FindInputSlot(object target, string name)
@@ -1301,6 +1427,8 @@ public static class FountainVfxBundleBuilder
             oldEventContext.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(oldEventContext, null);
 
         object[] eventBlocks = EnsureGpuEventOnDieBlocks(graph, update, blockBaseType, 2);
+        RemoveGraphChildrenByPrefix(graph, "fountain-ripple-event-surface-filter-");
+        RemoveGraphChildrenByPrefix(graph, "fountain-spray-event-surface-filter-");
         object[] bubble = EnsureParticleSystem(graph, contexts, initialize, update, output, "bubble", "ripple");
         object[] spray = EnsureParticleSystem(graph, contexts, initialize, update, output, "spray", null);
         object foamOutput = contexts.FirstOrDefault(child => GetContextLabel(child) == "fountain-impact-foam-output" ||
@@ -1324,6 +1452,7 @@ public static class FountainVfxBundleBuilder
         EnsureContextLink(rippleEvent, bubble[0]);
         EnsureContextLink(sprayEvent, spray[0]);
         object splashFoamEventBlock = EnsureSingleGpuEventOnDieBlock(spray[1], "fountain-splash-foam-event-count", 1u);
+        RemoveGraphChildrenByPrefix(graph, "fountain-splash-foam-event-surface-filter-");
         ConnectGpuEventBlock(splashFoamEventBlock, splashFoamEvent);
         foreach (object obsoleteEvent in contexts.Where(child => child != rippleEvent && child != sprayEvent &&
             (GetContextLabel(child) == "fountain-impact-ring-event" ||
@@ -1342,10 +1471,8 @@ public static class FountainVfxBundleBuilder
             "splash-foam", null);
         EnsureContextLink(splashFoamEvent, splashFoam[0]);
         ConfigureImpactFoamSystem(graph, splashFoam, splashFoam[2], blockBaseType,
-            "FountainSplashFoamSizeMultiplier", "FountainSplashFoamPlaneY");
+            "FountainSplashFoamSizeMultiplier");
         ConfigureImpactSystem(spray, blockBaseType, "spray", 0f);
-        EnsureWasAboveCutoffInitializeAttribute(spray[0], blockBaseType,
-            spray[0].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance));
         ConfigurePerParticleConeVelocity(graph, spray[0], "fountain-spray", 45f, 1.75f, 3.5f,
             "FountainDropletSpeed", "FountainDropletConeAngle", 0.5f);
         // GPU death events carry the dying droplet's size. Inherit that exact
@@ -1360,11 +1487,17 @@ public static class FountainVfxBundleBuilder
             Vector3.zero, new Vector3(19f, 0f, 0f));
         EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "lifetime", 2,
             new Vector3(0.8f, 0f, 0f), new Vector3(1f, 0f, 0f));
+        RemoveBlocksWithAttribute(spray[0], "UnityEditor.VFX.Block.SetCustomAttribute", "fountainClearedImpactPlane");
         MethodInfo addSprayUpdateBlock = spray[1].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
         object splashGravity = EnsureBlock("UnityEditor.VFX.Block.Gravity", spray[1], blockBaseType, addSprayUpdateBlock, gravity: true);
         LinkParameterToSlot(graph, "FountainGravityAcceleration", GetInputSlots(splashGravity).Cast<object>().First());
         RemoveContextBlocks(spray[1], "UnityEditor.VFX.Block.KillAABox");
-        EnsureCrossingCutoffKillBlock(graph, spray[1], addSprayUpdateBlock, "fountain-splash-cutoff-kill");
+        RemoveBlocksWithAttribute(spray[0], "UnityEditor.VFX.Block.SetCustomAttribute", "fountainWasAboveCutoff");
+        EnsurePropMeshCollisionBlock(graph, spray[1], addSprayUpdateBlock, "fountain-splash-prop-collision");
+        // TEMPORARY DIAGNOSTIC: test splash particles against the prop SDF alone.
+        // EnsurePlaneImpactKillBlock(graph, spray[1], "fountain-splash-plane-impact");
+        DisableImpactPlane(graph, spray[1], "fountain-splash-plane-impact");
+        RemoveObsoleteCutoffNodes(graph, spray[1], "fountain-splash-cutoff-kill");
 
         ConfigureParticleBounds(bubble[0], Vector3.zero, new Vector3(20f, 12f, 20f));
         ConfigureParticleBounds(spray[0], Vector3.zero, new Vector3(20f, 12f, 20f));
@@ -1453,6 +1586,7 @@ public static class FountainVfxBundleBuilder
                 string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "count", StringComparison.Ordinal));
             if (countSlot == null || GetSlotValueType(countSlot) != typeof(uint))
                 throw new InvalidOperationException("GPU Event On Die has no uint count input.");
+            countSlot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(countSlot, new object[] { true });
             countSlot.GetType().GetProperty("value").SetValue(countSlot, counts[i]);
             if (i == 1)
                 LinkParameterToSlot(graph, "FountainDropletCount", countSlot);
@@ -1480,6 +1614,7 @@ public static class FountainVfxBundleBuilder
             string.Equals(slot.GetType().GetProperty("name")?.GetValue(slot) as string, "count", StringComparison.Ordinal));
         if (countSlot == null || GetSlotValueType(countSlot) != typeof(uint))
             throw new InvalidOperationException("GPU Event On Die has no uint count input for " + label + ".");
+        countSlot.GetType().GetMethod("UnlinkAll", new[] { typeof(bool) })?.Invoke(countSlot, new object[] { true });
         countSlot.GetType().GetProperty("value").SetValue(countSlot, count);
         EditorUtility.SetDirty((UnityEngine.Object)block);
         return block;
@@ -1608,11 +1743,12 @@ public static class FountainVfxBundleBuilder
         object update = foam[1];
         if (string.IsNullOrEmpty(positionYParameter))
         {
+            const string obsoletePlaneLabel = "fountain-splash-foam-plane-height";
+            RemoveContextBlockByLabel(init, obsoletePlaneLabel);
+            RemoveGraphParameter(graph, obsoletePlaneLabel + "-source-position");
+            RemoveGraphChildrenByPrefix(graph, obsoletePlaneLabel + "-");
             AddSetAttribute(init, blockBaseType, "position", 0, null, source: true);
-            // The jet death event is emitted slightly below the measured water
-            // surface. Keep impact foam clearly above it to avoid being covered by
-            // the fountain's water mesh or its transparent surface pass.
-            AddSetAttribute(init, blockBaseType, "position", 1, new Vector3(0f, 0.35f, 0f));
+            AddSetAttribute(init, blockBaseType, "position", 1, Vector3.zero);
         }
         else
             EnsureFoamPositionOnPlane(graph, init, blockBaseType,

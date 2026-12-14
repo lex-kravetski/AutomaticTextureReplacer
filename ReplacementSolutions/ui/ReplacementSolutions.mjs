@@ -902,14 +902,13 @@ const register = (moduleRegistry) => {
             formatValue: (number) => number.toFixed(2), onValueChange: change }));
       }));
     const controls = [
-      vector("Source position", ["PositionX", "PositionY", "PositionZ"], [0, 0.51, 0], -10, 20),
+      vector("Source position", ["PositionX", "PositionY", "PositionZ"], [0, 0.65, 0], -10, 20),
       vector("Rotation", ["RotationX", "RotationY", "RotationZ"], [0, 0, 0], -180, 180),
       scalar("Initial speed", "InitialSpeed", 0, 50, 0.1),
       scalar("Jet cone angle", "ConeAngle", 0, 90, 0.1),
       scalar("Droplet size multiplier", "ParticleSize", 0.1, 5, 0.01),
       scalar("Maximum angular speed", "MaxAngularSpeed", 0, 1440, 1, 0),
       scalar("Jet density", "Density", 0, 10, 0.01),
-      scalar("Cutoff plane height", "CutoffPlaneY", -2, 20, 0.01),
       scalar("Foam opacity", "FoamOpacity", 0, 1, 0.01),
       scalar("Droplet count", "DropletCount", 0, 100, 1, 0, true),
       scalar("Droplet speed", "DropletSpeed", 0, 20, 0.1),
