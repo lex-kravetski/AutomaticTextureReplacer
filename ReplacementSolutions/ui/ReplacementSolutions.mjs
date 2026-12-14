@@ -911,9 +911,9 @@ const register = (moduleRegistry) => {
       scalar("Particles per second", "ParticlesPerSecond", 0, 5000, 1, 0, true),
       scalar("Cutoff plane height", "CutoffPlaneY", -2, 20, 0.01),
       scalar("Foam opacity", "FoamOpacity", 0, 1, 0.01),
-      scalar("Splash count", "SplashCount", 0, 100, 1, 0, true),
-      scalar("Splash speed", "SplashSpeed", 0, 20, 0.1),
-      scalar("Splash cone angle", "SplashConeAngle", 0, 90, 0.1),
+      scalar("Droplet count", "DropletCount", 0, 100, 1, 0, true),
+      scalar("Droplet speed", "DropletSpeed", 0, 20, 0.1),
+      scalar("Droplet cone angle", "DropletConeAngle", 0, 90, 0.1),
       scalar("Splash size / droplet size", "SplashSizeMultiplier", 0, 1, 0.01),
     ];
     const footer = h("div", { className: "atrFountainDialogFooter", "data-dialog-min-width": true, "data-dialog-footer": true },

@@ -295,6 +295,7 @@ namespace AutomaticTextureReplacer
             float cutoffDistance = Vector3.Dot(cutoffLocalPoint, cutoffLocalNormal);
             SetFloat(effect, "FountainJetCutoffDistance", cutoffDistance);
             SetFloat(effect, "FountainJetKillDistance", cutoffDistance - 0.5f);
+            SetFloat(effect, "FountainSplashFoamPlaneY", cutoffDistance - 0.15f);
 
             Vector3 worldSafetyPoint = fountainTransform.m_Position +
                 math.rotate(fountainTransform.m_Rotation, new float3(0f, -0.5f, 0f));
@@ -304,11 +305,12 @@ namespace AutomaticTextureReplacer
             SetVector3(effect, "FountainSafetyPlaneNormal", safetyLocalNormal);
             SetFloat(effect, "FountainSafetyPlaneDistance", Vector3.Dot(safetyLocalPoint, safetyLocalNormal));
             SetFloat(effect, "FountainFoamOpacity", configuration.FoamOpacity);
-            SetFloat(effect, "FountainSplashSpeed", configuration.SplashSpeed);
-            SetFloat(effect, "FountainSplashConeAngle", configuration.SplashConeAngle * Mathf.Deg2Rad);
-            SetFloat(effect, "FountainSplashSizeMultiplier", configuration.SplashSizeMultiplier / 0.04f);
-            if (effect.HasUInt("FountainSplashCount"))
-                effect.SetUInt("FountainSplashCount", (uint)configuration.SplashCount);
+            SetFloat(effect, "FountainDropletSpeed", configuration.DropletSpeed);
+            SetFloat(effect, "FountainDropletConeAngle", configuration.DropletConeAngle * Mathf.Deg2Rad);
+            SetFloat(effect, "FountainSplashSizeMultiplier", configuration.SplashSizeMultiplier);
+            SetFloat(effect, "FountainSplashFoamSizeMultiplier", configuration.SplashSizeMultiplier);
+            if (effect.HasUInt("FountainDropletCount"))
+                effect.SetUInt("FountainDropletCount", (uint)configuration.DropletCount);
         }
 
         private static void SetFloat(VisualEffect effect, string name, float value)

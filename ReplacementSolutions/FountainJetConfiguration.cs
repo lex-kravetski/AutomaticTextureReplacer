@@ -19,10 +19,10 @@ namespace AutomaticTextureReplacer
         public float ParticlesPerSecond = 2880f;
         public float CutoffPlaneY = 0.8f;
         public float FoamOpacity = 0.1f;
-        public int SplashCount = 12;
-        public float SplashSpeed = 3.5f;
-        public float SplashConeAngle = 45f;
-        public float SplashSizeMultiplier = 0.04f;
+        public int DropletCount = 12;
+        public float DropletSpeed = 3.5f;
+        public float DropletConeAngle = 45f;
+        public float SplashSizeMultiplier = 0.4f;
 
         public static FountainJetConfiguration CreateDefault() => new FountainJetConfiguration();
         public FountainJetConfiguration Copy() => (FountainJetConfiguration)MemberwiseClone();
@@ -42,9 +42,9 @@ namespace AutomaticTextureReplacer
             ParticlesPerSecond = Mathf.Clamp(ParticlesPerSecond, 0f, 5000f);
             CutoffPlaneY = Mathf.Clamp(CutoffPlaneY, -2f, 20f);
             FoamOpacity = Mathf.Clamp01(FoamOpacity);
-            SplashCount = Mathf.Clamp(SplashCount, 0, 100);
-            SplashSpeed = Mathf.Clamp(SplashSpeed, 0f, 20f);
-            SplashConeAngle = Mathf.Clamp(SplashConeAngle, 0f, 90f);
+            DropletCount = Mathf.Clamp(DropletCount, 0, 100);
+            DropletSpeed = Mathf.Clamp(DropletSpeed, 0f, 20f);
+            DropletConeAngle = Mathf.Clamp(DropletConeAngle, 0f, 90f);
             SplashSizeMultiplier = Mathf.Clamp(SplashSizeMultiplier, 0f, 1f);
         }
     }
