@@ -30,6 +30,16 @@ namespace AutomaticTextureReplacer
         private const int FountainDiscoveryIntervalFrames = 120;
         private const float TreeWindAccelerationScale = 0.18f;
         private const string WindAccelerationProperty = "FountainWindAcceleration";
+        private const float DensityReferenceRate = 3000f;
+        private const float DensityReferenceSpeed = 17.15f;
+        private const float DensityReferenceConeAngle = 2f;
+        private const float DensityReferenceSize = 1f;
+        private const float DensityReferenceSourceY = 0.51f;
+        private const float DensityReferenceCutoffY = 0.8f;
+        private const float DensityMaxParticleRate = 100000f;
+        private static readonly double s_ReferenceDensityMetric = CalculateDensityMetric(
+            DensityReferenceSpeed, DensityReferenceConeAngle, DensityReferenceSize,
+            DensityReferenceSourceY, DensityReferenceCutoffY, Vector3.up);
         public const string FountainJetProfileId = "large-fountain-01.center";
         private static readonly Dictionary<string, FountainJetConfiguration> s_Configurations =
             new Dictionary<string, FountainJetConfiguration>(StringComparer.Ordinal)
@@ -284,7 +294,9 @@ namespace AutomaticTextureReplacer
             SetVector3(effect, "FountainJetBasisX", coneRotationUnity * Vector3.right);
             SetVector3(effect, "FountainJetBasisY", coneRotationUnity * Vector3.up);
             SetVector3(effect, "FountainJetBasisZ", coneRotationUnity * Vector3.forward);
-            SetFloat(effect, "FountainParticleRate", configuration.ParticlesPerSecond);
+            Vector3 worldJetDirection = ToUnityQuaternion(fountainTransform.m_Rotation) *
+                (coneRotationUnity * Vector3.up);
+            SetFloat(effect, "FountainParticleRate", CalculateParticleRate(configuration, worldJetDirection));
             Vector3 worldCutoffPoint = fountainTransform.m_Position +
                 math.rotate(fountainTransform.m_Rotation, new float3(0f, configuration.CutoffPlaneY, 0f));
             Vector3 worldCutoffNormal = ToUnityQuaternion(fountainTransform.m_Rotation) * Vector3.up;
@@ -311,6 +323,93 @@ namespace AutomaticTextureReplacer
             SetFloat(effect, "FountainSplashFoamSizeMultiplier", configuration.SplashSizeMultiplier);
             if (effect.HasUInt("FountainDropletCount"))
                 effect.SetUInt("FountainDropletCount", (uint)configuration.DropletCount);
+        }
+
+        private static float CalculateParticleRate(FountainJetConfiguration configuration, Vector3 worldJetDirection)
+        {
+            if (configuration.Density <= 0f || s_ReferenceDensityMetric <= 0d)
+                return 0f;
+
+            double metric = CalculateDensityMetric(configuration.InitialSpeed, configuration.ConeAngle,
+                configuration.ParticleSize, configuration.PositionY, configuration.CutoffPlaneY,
+                worldJetDirection);
+            if (metric <= 0d || double.IsNaN(metric) || double.IsInfinity(metric))
+                return 0f;
+
+            double rate = DensityReferenceRate * configuration.Density * metric / s_ReferenceDensityMetric;
+            return (float)Math.Min(DensityMaxParticleRate, Math.Max(0d, rate));
+        }
+
+        private static double CalculateDensityMetric(float speed, float coneAngleDegrees, float particleSize,
+            float sourceY, float cutoffY, Vector3 jetDirection)
+        {
+            const double gravity = 9.81d;
+            const double pi = Math.PI;
+            const double minimumDistance = 1e-4d;
+            const double minimumFlightTime = 1e-3d;
+            const double meanSpeedRatio = (0.5714285714285714d + 1d) * 0.5d;
+            const double meanParticleDiameter = 2.2d;
+
+            double particleDiameter = meanParticleDiameter * Math.Max(0.1d, particleSize);
+            double particleRadius = particleDiameter * 0.5d;
+            double halfAngle = Math.Max(0d, Math.Min(90d, coneAngleDegrees)) * pi / 180d;
+            double tilt = Math.Acos(Math.Max(-1d, Math.Min(1d, jetDirection.normalized.y)));
+
+            // The highest ray is the cone edge nearest vertical. Its ballistic
+            // apex distance defines the approximate plume length; source tilt
+            // therefore changes the volume even though gravity stays vertical.
+            double apexTilt = Math.Max(0d, tilt - halfAngle);
+            double verticalSpeed = Math.Max(0d, speed) * Math.Cos(apexTilt);
+            double apexTime = verticalSpeed / gravity;
+            double horizontalOffset = Math.Max(0d, speed) * Math.Sin(apexTilt) * apexTime;
+            double verticalOffset = verticalSpeed * verticalSpeed / (2d * gravity);
+            double coneLength = Math.Sqrt(horizontalOffset * horizontalOffset + verticalOffset * verticalOffset);
+            coneLength = Math.Max(coneLength, particleDiameter);
+
+            // Expand the angular envelope by one particle radius so a zero-angle
+            // stream still has a finite volume. Solid angle keeps the estimate
+            // finite when the configured cone reaches 90 degrees.
+            double effectiveHalfAngle = Math.Min(pi * 0.5d,
+                halfAngle + Math.Atan2(particleRadius, Math.Max(coneLength, minimumDistance)));
+            double solidAngle = 2d * pi * (1d - Math.Cos(effectiveHalfAngle));
+            double coneVolume = solidAngle * coneLength * coneLength * coneLength / 3d;
+            double particleVolume = pi * particleDiameter * particleDiameter * particleDiameter / 6d;
+
+            // Estimate residence time with mean launch speed and the mean cosine
+            // of the uniformly sampled cone elevation, then use the descending
+            // crossing of the cutoff plane. Particles that cannot reach it fall
+            // through the -0.5 safety plane instead.
+            double meanCosElevation = halfAngle < minimumDistance
+                ? 1d
+                : Math.Sin(halfAngle) / halfAngle;
+            double meanVerticalSpeed = Math.Max(0d, speed) * meanSpeedRatio *
+                jetDirection.normalized.y * meanCosElevation;
+            double cutoffDelta = cutoffY - sourceY;
+            double targetY = -0.5d;
+            bool cutoffReachable = cutoffY > -0.5f &&
+                (cutoffDelta <= 0d || (meanVerticalSpeed > 0d &&
+                    meanVerticalSpeed * meanVerticalSpeed >= 2d * gravity * cutoffDelta));
+            if (cutoffReachable)
+                targetY = cutoffY;
+
+            double verticalDistance = targetY - sourceY;
+            double flightTime;
+            if (verticalDistance >= 0d)
+            {
+                double discriminant = meanVerticalSpeed * meanVerticalSpeed - 2d * gravity * verticalDistance;
+                flightTime = meanVerticalSpeed > 0d && discriminant >= 0d
+                    ? (meanVerticalSpeed + Math.Sqrt(discriminant)) / gravity
+                    : 0d;
+            }
+            else
+            {
+                flightTime = (meanVerticalSpeed + Math.Sqrt(meanVerticalSpeed * meanVerticalSpeed -
+                    2d * gravity * verticalDistance)) / gravity;
+            }
+
+            if (flightTime < minimumFlightTime)
+                flightTime = minimumFlightTime;
+            return coneVolume / particleVolume / flightTime;
         }
 
         private static void SetFloat(VisualEffect effect, string name, float value)

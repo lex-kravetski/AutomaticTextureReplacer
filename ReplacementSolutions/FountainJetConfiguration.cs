@@ -16,7 +16,7 @@ namespace AutomaticTextureReplacer
         public float ConeAngle = 2f;
         public float ParticleSize = 1f;
         public float MaxAngularSpeed = 360f;
-        public float ParticlesPerSecond = 2880f;
+        public float Density = 1f;
         public float CutoffPlaneY = 0.8f;
         public float FoamOpacity = 0.1f;
         public int DropletCount = 12;
@@ -39,7 +39,7 @@ namespace AutomaticTextureReplacer
             ConeAngle = Mathf.Clamp(ConeAngle, 0f, 90f);
             ParticleSize = Mathf.Clamp(ParticleSize, 0.1f, 5f);
             MaxAngularSpeed = Mathf.Clamp(MaxAngularSpeed, 0f, 1440f);
-            ParticlesPerSecond = Mathf.Clamp(ParticlesPerSecond, 0f, 5000f);
+            Density = Mathf.Clamp(Density, 0f, 10f);
             CutoffPlaneY = Mathf.Clamp(CutoffPlaneY, -2f, 20f);
             FoamOpacity = Mathf.Clamp01(FoamOpacity);
             DropletCount = Mathf.Clamp(DropletCount, 0, 100);

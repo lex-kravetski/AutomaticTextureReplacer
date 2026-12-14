@@ -908,7 +908,7 @@ const register = (moduleRegistry) => {
       scalar("Jet cone angle", "ConeAngle", 0, 90, 0.1),
       scalar("Droplet size multiplier", "ParticleSize", 0.1, 5, 0.01),
       scalar("Maximum angular speed", "MaxAngularSpeed", 0, 1440, 1, 0),
-      scalar("Particles per second", "ParticlesPerSecond", 0, 5000, 1, 0, true),
+      scalar("Jet density", "Density", 0, 10, 0.01),
       scalar("Cutoff plane height", "CutoffPlaneY", -2, 20, 0.01),
       scalar("Foam opacity", "FoamOpacity", 0, 1, 0.01),
       scalar("Droplet count", "DropletCount", 0, 100, 1, 0, true),
