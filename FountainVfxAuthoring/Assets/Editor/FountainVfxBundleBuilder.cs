@@ -1544,7 +1544,11 @@ public static class FountainVfxBundleBuilder
         object output = mainContexts.FirstOrDefault(child => child.GetType().Name.Contains("Output"));
         if (initialize == null || update == null || output == null)
             throw new InvalidOperationException("Could not find the fountain particle system contexts needed for impact ripples.");
-        ConfigureParticleBounds(initialize, new Vector3(0f, 3f, 0f), new Vector3(20f, 12f, 20f));
+        // The launch vector is built from independent azimuth/elevation angles
+        // and a separately sampled speed. Keep the manual simulation bounds
+        // above the full ballistic envelope: the UI allows 50 m/s and a source
+        // offset up to 20 m, which reaches roughly 148 m at the apex.
+        ConfigureParticleBounds(initialize, new Vector3(5f, 85f, 5f), new Vector3(600f, 200f, 600f));
 
         foreach (object oldEventContext in contexts.Where(child => (GetContextLabel(child) ?? string.Empty).EndsWith("-event", StringComparison.Ordinal)))
             oldEventContext.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(oldEventContext, null);
