@@ -150,6 +150,7 @@
 .atrFountainDialogBody .atrScaleControlRow{gap:8rem}
 .atrFountainDialogBody .atrScaleControlLabel{flex:0 0 auto;width:auto;min-width:max-content;white-space:nowrap;line-height:1.15}
 .atrFountainDialogBody .atrScaleSliderHost{flex:1 1 auto;min-width:110rem}
+.atrFountainRefractionMode{display:flex;align-items:center;gap:8rem;min-height:26rem}
 .atrFountainDialogBody .atrFountainNumberSlot{display:flex;flex:0 0 68rem;width:68rem;min-width:0;justify-content:flex-end}
 .atrFountainRange{width:100%;accent-color:#38c896}
 .atrFountainNumber{width:86rem}

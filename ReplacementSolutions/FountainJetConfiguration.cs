@@ -18,6 +18,8 @@ namespace AutomaticTextureReplacer
         public float MaxAngularSpeed = 360f;
         public float Density = 1f;
         public float DropletOpacity = 0.7f;
+        public bool DropletRefractionAlphaMask;
+        public float DropletRefractionStrength = 5f;
         public float SplashOpacity = 0.68f;
         public float FoamOpacity = 0.1f;
         public int DropletCount = 12;
@@ -43,6 +45,7 @@ namespace AutomaticTextureReplacer
             MaxAngularSpeed = Mathf.Clamp(MaxAngularSpeed, 0f, 1440f);
             Density = Mathf.Clamp(Density, 0f, 10f);
             DropletOpacity = Mathf.Clamp01(DropletOpacity);
+            DropletRefractionStrength = Mathf.Clamp(DropletRefractionStrength, 0f, 20f);
             SplashOpacity = Mathf.Clamp01(SplashOpacity);
             FoamOpacity = Mathf.Clamp01(FoamOpacity);
             DropletCount = Mathf.Clamp(DropletCount, 0, 100);

@@ -911,6 +911,15 @@ const register = (moduleRegistry) => {
       scalar("Maximum angular speed", "MaxAngularSpeed", 0, 1440, 1, 0),
       scalar("Jet density", "Density", 0, 10, 0.01),
       scalar("Droplet opacity", "DropletOpacity", 0, 1, 0.01),
+      h("label", { className: "atrFountainRefractionMode", "data-dialog-min-width": true, "data-dialog-min-height": true },
+        GameCheckbox
+          ? h(GameCheckbox, { checked: Boolean(parameters.DropletRefractionAlphaMask), focusKey: FocusDisabled,
+            className: "atrRuleCheckbox", style: { width: "38rem", height: "38rem" },
+            onChange: (checked) => update("DropletRefractionAlphaMask", Boolean(checked)) })
+          : h("input", { type: "checkbox", checked: Boolean(parameters.DropletRefractionAlphaMask),
+            onChange: (event) => update("DropletRefractionAlphaMask", event.target.checked) }),
+        h("span", null, "Use droplet alpha mask")),
+      scalar("Droplet refraction strength", "DropletRefractionStrength", 0, 20, 0.01),
       scalar("Splash opacity", "SplashOpacity", 0, 1, 0.01),
       scalar("Foam opacity", "FoamOpacity", 0, 1, 0.01),
       scalar("Droplet count", "DropletCount", 0, 100, 1, 0, true),

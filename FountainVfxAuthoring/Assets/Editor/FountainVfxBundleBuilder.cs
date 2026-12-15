@@ -14,6 +14,8 @@ public static class FountainVfxBundleBuilder
 {
     private const string AssetPath = "Assets/Effects/FountainWaterJet.vfx";
     private const string DropletTexturePath = "Assets/Effects/WaterDroplet.png";
+    private const string DropletRefractionTexturePath = "Assets/Effects/WaterDropletRefraction.png";
+    private const string DropletRefractionFullTexturePath = "Assets/Effects/WaterDropletRefractionFull.png";
     private const string FoamTexturePath = "Assets/Effects/FountainFoam.png";
     private const string FoamNormalTexturePath = "Assets/Effects/FountainFoamNormal.png";
     private const string PipelineAssetPath = "Assets/Settings/FountainAuthoringHDRP.asset";
@@ -22,6 +24,7 @@ public static class FountainVfxBundleBuilder
     private const float FountainJetOriginY = 0.65f;
     // The impact plane sits just above the ground.
     private const float SafetyPlaneLocalY = 0.1f;
+    private static byte[] s_DropletAlphaMask;
 
     [MenuItem("Tools/Fountain VFX/Build graph bundle")]
     public static void BuildFromMenu()
@@ -49,6 +52,7 @@ public static class FountainVfxBundleBuilder
     {
         EnsureHdrpPipeline();
         EnsureDropletTexture();
+        EnsureDropletRefractionTexture();
         EnsureFoamTextures();
 
         if (!File.Exists(AssetPath))
@@ -71,6 +75,7 @@ public static class FountainVfxBundleBuilder
         AssetDatabase.SaveAssets();
         TuneParticleAppearance();
         AddPerParticleVariation();
+        EnsureDropletRefractionOutput();
         AddImpactRippleSystem();
         AssetDatabase.SaveAssets();
     }
@@ -146,6 +151,10 @@ public static class FountainVfxBundleBuilder
             }
         }
 
+        s_DropletAlphaMask = new byte[pixels.Length];
+        for (int i = 0; i < pixels.Length; i++)
+            s_DropletAlphaMask[i] = (byte)Mathf.RoundToInt(pixels[i].a * 255f);
+
         texture.SetPixels(pixels);
         texture.Apply();
         File.WriteAllBytes(DropletTexturePath, texture.EncodeToPNG());
@@ -194,6 +203,101 @@ public static class FountainVfxBundleBuilder
         Color waveColor = Color.Lerp(deepWater, waveFace, waterShade);
         waveColor = Color.Lerp(waveColor, specularColor, rippleHighlight);
         return new Color(waveColor.r, waveColor.g, waveColor.b, ringAlpha);
+    }
+
+    private static void EnsureDropletRefractionTexture()
+    {
+        Directory.CreateDirectory("Assets/Effects");
+        const int tileSize = 256;
+        const int columns = 5;
+        const int rows = 5;
+        int width = tileSize * columns;
+        int height = tileSize * rows;
+        var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true)
+        {
+            name = "WaterDropletRefraction",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear,
+        };
+        var pixels = new Color[width * height];
+        var fullPixels = new Color[width * height];
+        if (s_DropletAlphaMask == null || s_DropletAlphaMask.Length != pixels.Length)
+            throw new InvalidOperationException("Droplet alpha mask was not prepared before its refraction map.");
+        SplashSegment[][] sprites = Enumerable.Range(0, columns * rows).Select(CreateSplashSegments).ToArray();
+        float minRed = 1f;
+        float maxRed = 0f;
+        float minGreen = 1f;
+        float maxGreen = 0f;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int column = x / tileSize;
+                int row = rows - 1 - y / tileSize;
+                int spriteIndex = row * columns + column;
+                float u = ((x % tileSize) + 0.5f) * 2f / tileSize - 1f;
+                float v = ((y % tileSize) + 0.5f) * 2f / tileSize - 1f;
+                SplashDistance(u, v, sprites[spriteIndex], out Vector2 normal);
+                // The distortion pass does not sample the color texture's alpha.
+                // Reuse the exact alpha from the droplet atlas to encode neutral
+                // (0.5, 0.5) vectors wherever that sprite is transparent.
+                float coverage = s_DropletAlphaMask[y * width + x] / 255f;
+                // RG is decoded by HDRP as (channel * 2 - 1). Keep the full
+                // normalized gradient here; attenuating it made the entire map
+                // nearly 0.5, so the final pixel offset rounded to zero.
+                float red = 0.5f + normal.x * coverage * 0.5f;
+                float green = 0.5f + normal.y * coverage * 0.5f;
+                minRed = Mathf.Min(minRed, red);
+                maxRed = Mathf.Max(maxRed, red);
+                minGreen = Mathf.Min(minGreen, green);
+                maxGreen = Mathf.Max(maxGreen, green);
+                pixels[y * width + x] = new Color(
+                    red,
+                    green,
+                    0f,
+                    1f);
+                fullPixels[y * width + x] = new Color(
+                    0.5f + normal.x * 0.5f,
+                    0.5f + normal.y * 0.5f,
+                    0f,
+                    1f);
+            }
+        }
+
+        if (maxRed - minRed < 0.5f || maxGreen - minGreen < 0.5f)
+            throw new InvalidOperationException(string.Format(
+                "Droplet refraction texture has insufficient vector range: R={0:0.000}..{1:0.000}, G={2:0.000}..{3:0.000}.",
+                minRed, maxRed, minGreen, maxGreen));
+        Debug.LogFormat("Droplet refraction texture vector range: R={0:0.000}..{1:0.000}, G={2:0.000}..{3:0.000}.",
+            minRed, maxRed, minGreen, maxGreen);
+
+        texture.SetPixels(pixels);
+        texture.Apply();
+        File.WriteAllBytes(DropletRefractionTexturePath, texture.EncodeToPNG());
+        texture.SetPixels(fullPixels);
+        texture.Apply();
+        File.WriteAllBytes(DropletRefractionFullTexturePath, texture.EncodeToPNG());
+        UnityEngine.Object.DestroyImmediate(texture);
+
+        ConfigureRefractionTexture(DropletRefractionTexturePath);
+        ConfigureRefractionTexture(DropletRefractionFullTexturePath);
+    }
+
+    private static void ConfigureRefractionTexture(string path)
+    {
+        AssetDatabase.ImportAsset(path,
+            ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer == null)
+            throw new InvalidOperationException("Unity did not import droplet refraction map '" + path + "'.");
+        importer.textureType = TextureImporterType.Default;
+        importer.sRGBTexture = false;
+        importer.alphaIsTransparency = false;
+        importer.mipmapEnabled = false;
+        importer.filterMode = FilterMode.Bilinear;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.SaveAndReimport();
     }
 
     private static void EnsureFoamTextures()
@@ -1176,6 +1280,16 @@ public static class FountainVfxBundleBuilder
         return EnsureParameter(graph, name, typeof(Vector3), defaultValue);
     }
 
+    private static object EnsureVector2Parameter(object graph, string name, Vector2 defaultValue)
+    {
+        return EnsureParameter(graph, name, typeof(Vector2), defaultValue);
+    }
+
+    private static object EnsureTextureParameter(object graph, string name, Texture2D defaultValue)
+    {
+        return EnsureParameter(graph, name, typeof(Texture2D), defaultValue);
+    }
+
     private static object EnsureFloatParameter(object graph, string name, float defaultValue)
     {
         return EnsureParameter(graph, name, typeof(float), defaultValue);
@@ -1219,7 +1333,9 @@ public static class FountainVfxBundleBuilder
         Type slotType = GetSlotValueType(inputSlot);
         object defaultValue = slotType == typeof(float) ? (object)0f :
             slotType == typeof(uint) ? 0u :
+            slotType == typeof(Vector2) ? (object)Vector2.zero :
             slotType == typeof(Vector3) || slotType.FullName == "UnityEditor.VFX.Vector" ? (object)Vector3.zero :
+            slotType == typeof(Texture2D) ? (object)Texture2D.whiteTexture :
             slotType == typeof(Texture3D) ? GetDefaultSdfTexture() :
             slotType == typeof(Matrix4x4) || slotType.FullName == "UnityEditor.VFX.OrientedBox"
                 ? (object)Matrix4x4.identity : null;
@@ -2084,6 +2200,72 @@ public static class FountainVfxBundleBuilder
         return output;
     }
 
+    private static void EnsureDropletRefractionOutput()
+    {
+        Assembly[] assemblies = AppDomain.CurrentDomain.GetAssemblies();
+        Type resourceType = FindVfxEditorType(assemblies, "UnityEditor.VFX.VisualEffectResource");
+        Type objectExtensions = FindVfxEditorType(assemblies, "UnityEditor.VFX.VisualEffectObjectExtensions");
+        Type extensionType = FindVfxEditorType(assemblies, "UnityEditor.VFX.VisualEffectResourceExtensions");
+        Type contextType = FindVfxEditorType(assemblies, "UnityEditor.VFX.VFXContext");
+        Type distortionOutputType = FindVfxEditorType(assemblies,
+            "UnityEditor.VFX.HDRP.VFXDistortionPlanarPrimitiveOutput");
+        VisualEffectAsset asset = AssetDatabase.LoadAssetAtPath<VisualEffectAsset>(AssetPath);
+        object resource = objectExtensions?.GetMethod("GetResource", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            ?.Invoke(null, new object[] { asset });
+        object graph = extensionType?.GetMethod("GetOrCreateGraph", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            ?.Invoke(null, new[] { resource });
+        object update = graph == null ? null : GetChildren(graph).Cast<object>()
+            .FirstOrDefault(child => child.GetType().Name == "VFXBasicUpdate" &&
+                !(GetContextLabel(child) ?? string.Empty).StartsWith("fountain-impact-", StringComparison.Ordinal));
+        if (resourceType == null || contextType == null || distortionOutputType == null || graph == null || update == null)
+            throw new InvalidOperationException("Could not access the main fountain update or HDRP particle distortion output.");
+
+        object output = GetChildren(graph).Cast<object>()
+            .FirstOrDefault(child => GetContextLabel(child) == "fountain-droplet-refraction-output");
+        if (output != null && output.GetType() != distortionOutputType)
+        {
+            output.GetType().GetMethod("UnlinkAll", BindingFlags.Public | BindingFlags.Instance)?.Invoke(output, null);
+            RemoveGraphChild(graph, output);
+            output = null;
+        }
+        if (output == null)
+        {
+            output = ScriptableObject.CreateInstance(distortionOutputType);
+            graph.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
+                .Invoke(graph, new object[] { output, -1, false });
+        }
+
+        SetContextLabel(output, "fountain-droplet-refraction-output");
+        SetEnumField(output, "primitiveType", "Quad");
+        SetEnumField(output, "distortionMode", "ScreenSpace");
+        SetEnumField(output, "uvMode", "Flipbook");
+        SetEnumField(output, "flipbookLayout", "Texture2D");
+        // HDRP applies distortion as an integer pixel offset. Dividing this
+        // value by clip-space distance makes normal slider values truncate to 0.
+        SetBooleanField(output, "scaleByDistance", false);
+        SetBooleanField(output, "useSoftParticle", false);
+        SetBooleanField(output, "frustumCulling", true);
+        output.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(output, new object[] { false });
+
+        EnsureVector2Parameter(graph, "FountainDropletRefractionScale", new Vector2(0.8f, 0.8f));
+
+        object mapSlot = FindInputSlot(output, "distortionBlurMap");
+        Texture2D fullMap = AssetDatabase.LoadAssetAtPath<Texture2D>(DropletRefractionFullTexturePath);
+        if (mapSlot == null || fullMap == null || GetSlotValueType(mapSlot) != typeof(Texture2D))
+            throw new InvalidOperationException("The HDRP distortion output has no compatible droplet refraction map input.");
+        SetInputValue(mapSlot, fullMap);
+        EnsureTextureParameter(graph, "FountainDropletRefractionMap", fullMap);
+        LinkParameterToSlot(graph, "FountainDropletRefractionMap", mapSlot);
+        LinkParameterToSlot(graph, "FountainDropletRefractionScale", FindInputSlot(output, "distortionScale"));
+        SetInputValue(FindInputSlot(output, "blurScale"), 0f);
+        ConfigureFlipbookLayout(output, 5f, 5f);
+        EnsureContextLink(update, output);
+        EditorUtility.SetDirty((UnityEngine.Object)output);
+        EditorUtility.SetDirty((UnityEngine.Object)resource);
+        EditorUtility.SetDirty((UnityEngine.Object)graph);
+    }
+
     private static void SetEnumField(object target, string fieldName, string value)
     {
         FieldInfo field = FindField(target.GetType(), fieldName);
@@ -2898,7 +3080,8 @@ public static class FountainVfxBundleBuilder
         AssetBundleBuild build = new AssetBundleBuild
         {
             assetBundleName = BundleName,
-            assetNames = new[] { AssetPath, DropletTexturePath, FoamTexturePath },
+            assetNames = new[] { AssetPath, DropletTexturePath, DropletRefractionTexturePath,
+                DropletRefractionFullTexturePath, FoamTexturePath },
         };
         AssetBundleManifest manifest = BuildPipeline.BuildAssetBundles(
             buildOutputPath,
@@ -2924,6 +3107,12 @@ public static class FountainVfxBundleBuilder
             Texture2D bundledTexture = bundle.LoadAsset<Texture2D>(DropletTexturePath.ToLowerInvariant());
             if (bundledTexture == null)
                 throw new InvalidOperationException("The bundle does not contain its custom water-droplet texture.");
+            Texture2D bundledRefractionMap = bundle.LoadAsset<Texture2D>(DropletRefractionTexturePath.ToLowerInvariant());
+            if (bundledRefractionMap == null)
+                throw new InvalidOperationException("The bundle does not contain its droplet refraction map.");
+            Texture2D bundledFullRefractionMap = bundle.LoadAsset<Texture2D>(DropletRefractionFullTexturePath.ToLowerInvariant());
+            if (bundledFullRefractionMap == null)
+                throw new InvalidOperationException("The bundle does not contain its full-sprite droplet refraction map.");
             Texture2D bundledFoamTexture = bundle.LoadAsset<Texture2D>(FoamTexturePath.ToLowerInvariant());
             if (bundledFoamTexture == null)
                 throw new InvalidOperationException("The bundle does not contain its foam atlas.");
