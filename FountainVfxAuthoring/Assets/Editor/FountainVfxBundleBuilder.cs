@@ -467,11 +467,18 @@ public static class FountainVfxBundleBuilder
         // expected flight so it never shapes the visible trajectory.
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "lifetime", 0,
             new Vector3(10000f, 0f, 0f), new Vector3(10000f, 0f, 0f));
+        object opacitySetter = EnsureAttributeSetterBlock(initialize, "fountain-droplet-opacity", "alpha", "Overwrite");
+        EnsureFloatParameter(graph, "FountainDropletOpacity", 0.7f);
+        LinkParameterToSlot(graph, "FountainDropletOpacity", FindInputSlot(opacitySetter, "Alpha"));
+        EnsureMainDropletOpacityComposition(graph);
         RemoveBlocksWithAttribute(initialize, "UnityEditor.VFX.Block.SetCustomAttribute", "fountainClearedImpactPlane");
         // Keep the earlier per-particle speed spread (9.8 to 17.15 m/s) while
         // exposing its maximum as the adjustable launch-speed value.
         ConfigurePerParticleConeVelocity(graph, initialize, "fountain-jet", 2f, 9.8f, 17.15f,
-            "FountainJetSpeed", "FountainJetConeAngle", 9.8f / 17.15f);
+            "FountainJetSpeed", "FountainJetConeWidth", 9.8f / 17.15f,
+            minimumConeParameter: "FountainJetConeMinAngle");
+        RemoveGraphParameter(graph, "FountainJetConeAngle");
+        RemoveGraphParameter(graph, "FountainDropletConeMinAngle");
         EnsureFloatParameter(graph, "FountainParticleRate", 2880f);
         object rateSlot = FindNamedInputSlot(graph, "Rate");
         if (rateSlot == null || GetSlotValueType(rateSlot) != typeof(float))
@@ -533,6 +540,35 @@ public static class FountainVfxBundleBuilder
 
         EditorUtility.SetDirty((UnityEngine.Object)resource);
         EditorUtility.SetDirty((UnityEngine.Object)graph);
+    }
+
+    private static void EnsureMainDropletOpacityComposition(object graph)
+    {
+        object mainUpdate = (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(context => context.GetType().Name == "VFXBasicUpdate");
+        if (mainUpdate == null)
+            throw new InvalidOperationException("The fountain graph has no main Update context for droplet opacity.");
+        IEnumerable outputs = mainUpdate?.GetType().GetProperty("outputContexts", BindingFlags.Public | BindingFlags.Instance)
+            ?.GetValue(mainUpdate) as IEnumerable;
+        object mainOutput = outputs?.Cast<object>().FirstOrDefault();
+        if (mainOutput == null)
+            throw new InvalidOperationException("The main fountain Update context has no output for droplet opacity.");
+        EnsureOutputAlphaComposition(mainOutput, "main fountain");
+    }
+
+    private static void EnsureOutputAlphaComposition(object output, string outputDescription)
+    {
+        object colorCurve = (GetChildren(output) ?? Enumerable.Empty<object>()).Cast<object>()
+            .FirstOrDefault(block => block.GetType().FullName == "UnityEditor.VFX.Block.AttributeFromCurve" &&
+                string.Equals(FindField(block.GetType(), "attribute")?.GetValue(block) as string, "color", StringComparison.Ordinal));
+        if (colorCurve == null)
+            throw new InvalidOperationException("The " + outputDescription + " output has no color-over-life curve to combine with its opacity control.");
+
+        FieldInfo alphaComposition = FindField(colorCurve.GetType(), "AlphaComposition");
+        if (alphaComposition?.FieldType.IsEnum != true)
+            throw new InvalidOperationException("The " + outputDescription + " color curve has no alpha composition setting.");
+        alphaComposition.SetValue(colorCurve, Enum.Parse(alphaComposition.FieldType, "Multiply"));
+        EditorUtility.SetDirty((UnityEngine.Object)colorCurve);
     }
 
     private static FieldInfo FindField(Type type, string name)
@@ -754,6 +790,52 @@ public static class FountainVfxBundleBuilder
         SetInputValue(FindInputSlot(block, "Friction"), 0f);
         SetInputValue(FindInputSlot(block, "LifetimeLoss"), 1f);
         EditorUtility.SetDirty((UnityEngine.Object)block);
+        EnsureImpactVelocityCapture(graph, context, label);
+    }
+
+    private static void EnsureImpactVelocityCapture(object graph, object context, string collisionLabel)
+    {
+        const string attributeName = "direction";
+        string captureLabel = collisionLabel + "-capture-impact-velocity";
+        // Older authoring builds used a custom attribute here. VFXAttributeParameter
+        // can only read built-in attributes. Store the incoming velocity in the
+        // built-in direction vector, which CollisionSDF leaves untouched.
+        RemoveContextBlockByLabel(context, captureLabel);
+        object velocity = EnsureAttributeParameter(graph, captureLabel + "-source", "velocity", "xyz");
+        object block = EnsureAttributeSetterBlock(context, captureLabel, attributeName, "Overwrite");
+        object valueSlot = GetInputSlots(block).Cast<object>().FirstOrDefault(slot =>
+        {
+            Type valueType = GetSlotValueType(slot);
+            return valueType == typeof(Vector3) || valueType?.FullName == "UnityEditor.VFX.Vector";
+        });
+        if (valueSlot == null)
+            throw new InvalidOperationException("VFX built-in attribute '" + attributeName + "' does not expose a Vector3 input.");
+        LinkVfxSlots(GetOutputSlot(velocity), valueSlot);
+        MoveContextBlockBefore(context, block, collisionLabel);
+    }
+
+    private static void MoveContextBlockBefore(object context, object block, string targetLabel)
+    {
+        object[] children = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().ToArray();
+        int blockIndex = Array.IndexOf(children, block);
+        int targetIndex = Array.FindIndex(children, child =>
+            string.Equals(((UnityEngine.Object)child).name, targetLabel, StringComparison.Ordinal));
+        if (blockIndex < 0 || targetIndex < 0)
+            throw new InvalidOperationException("Could not order the incoming-velocity capture before collision block '" + targetLabel + "'.");
+        if (blockIndex < targetIndex)
+            return;
+
+        MethodInfo addChild = context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
+        if (addChild == null)
+            throw new InvalidOperationException("Unity VFX Graph cannot order the incoming-velocity capture before collision.");
+        addChild.Invoke(context, new[] { block, (object)targetIndex, true });
+
+        children = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().ToArray();
+        blockIndex = Array.IndexOf(children, block);
+        targetIndex = Array.FindIndex(children, child =>
+            string.Equals(((UnityEngine.Object)child).name, targetLabel, StringComparison.Ordinal));
+        if (blockIndex < 0 || targetIndex < 0 || blockIndex >= targetIndex)
+            throw new InvalidOperationException("Incoming velocity is not captured before collision block '" + targetLabel + "'.");
     }
 
     private static void EnsurePlaneImpactKillBlock(object graph, object context, string label)
@@ -1032,14 +1114,13 @@ public static class FountainVfxBundleBuilder
 
     private static void EnsureAliveSetter(object context, string label, object valueOutput)
     {
-        object block = EnsureAttributeSetterBlock(context, label, "alive", custom: false, "Overwrite");
+        object block = EnsureAttributeSetterBlock(context, label, "alive", "Overwrite");
         LinkVfxSlots(valueOutput, FindInputSlot(block, "Alive"));
     }
 
-    private static object EnsureAttributeSetterBlock(object context, string label, string attribute,
-        bool custom, string composition)
+    private static object EnsureAttributeSetterBlock(object context, string label, string attribute, string composition)
     {
-        string typeName = custom ? "UnityEditor.VFX.Block.SetCustomAttribute" : "UnityEditor.VFX.Block.SetAttribute";
+        string typeName = "UnityEditor.VFX.Block.SetAttribute";
         Type type = FindVfxEditorType(AppDomain.CurrentDomain.GetAssemblies(), typeName);
         object block = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().FirstOrDefault(child =>
             child.GetType() == type && string.Equals(((UnityEngine.Object)child).name, label, StringComparison.Ordinal));
@@ -1053,11 +1134,6 @@ public static class FountainVfxBundleBuilder
         compositionField.SetValue(block, Enum.Parse(compositionField.FieldType, composition));
         FieldInfo randomField = FindField(type, "Random");
         randomField.SetValue(block, Enum.Parse(randomField.FieldType, "Off"));
-        if (custom)
-        {
-            FieldInfo attributeType = FindField(type, "AttributeType");
-            attributeType.SetValue(block, Enum.Parse(attributeType.FieldType, "Float"));
-        }
         type.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
         if (!(GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().Contains(block))
             context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
@@ -1456,6 +1532,8 @@ public static class FountainVfxBundleBuilder
         RemoveGraphParameter(graph, "FountainSplashCount");
         RemoveGraphParameter(graph, "FountainSplashSpeed");
         RemoveGraphParameter(graph, "FountainSplashConeAngle");
+        RemoveGraphParameter(graph, "FountainDropletSpeed");
+        RemoveGraphParameter(graph, "FountainDropletConeAngle");
 
         object[] contexts = GetChildren(graph).Cast<object>().Where(child => contextBaseType.IsInstanceOfType(child)).ToArray();
         RemoveDuplicateImpactContexts(graph, contexts);
@@ -1520,8 +1598,10 @@ public static class FountainVfxBundleBuilder
             "FountainSplashFoamSizeMultiplier",
             impactPositionLabel: "fountain-splash-foam-impact-spawn-position");
         ConfigureImpactSystem(graph, spray, blockBaseType, "spray", 0f);
-        ConfigurePerParticleConeVelocity(graph, spray[0], "fountain-spray", 45f, 1.75f, 3.5f,
-            "FountainDropletSpeed", "FountainDropletConeAngle", 0.5f);
+        ConfigurePerParticleConeVelocity(graph, spray[0], "fountain-spray", 45f, 0f, 1f,
+            null, "FountainSplashConeWidth");
+        ConfigureImpactSplashVelocity(graph, spray[0], "fountain-spray",
+            "FountainSplashMomentumRetention");
         // GPU death events carry the dying droplet's size. Inherit that exact
         // value so the exposed multiplier is the only splash-to-droplet ratio.
         EnsureSourceAttributeBlock(spray[0], blockBaseType, "fountain-splash-size-from-source", "size");
@@ -1754,7 +1834,13 @@ public static class FountainVfxBundleBuilder
         AddSetAttribute(init, blockBaseType, "velocity", 0, Vector3.zero);
         AddSetAttribute(init, blockBaseType, "size", 0, 0.16f);
         AddSetAttribute(init, blockBaseType, "lifetime", 0, kind == "bubble" ? 0.08f : 0.24f);
-        AddSetAttribute(init, blockBaseType, "alpha", 0, 0.68f);
+        object alphaSetter = AddSetAttribute(init, blockBaseType, "alpha", 0, 0.68f);
+        if (kind == "spray")
+        {
+            EnsureFloatParameter(graph, "FountainSplashOpacity", 0.68f);
+            LinkParameterToSlot(graph, "FountainSplashOpacity", FindInputSlot(alphaSetter, "Alpha"));
+            EnsureOutputAlphaComposition(output, "splash particle");
+        }
         AddSetAttribute(init, blockBaseType, "texIndex", 0, textureIndex);
         if (kind == "bubble")
         {
@@ -1946,7 +2032,7 @@ public static class FountainVfxBundleBuilder
         LinkVfxSlots(GetOutputSlot(sourceZ), positionInputs[2]);
 
         object positionSetter = EnsureAttributeSetterBlock(context, label + "-set-impact-position",
-            "position", custom: false, "Overwrite");
+            "position", "Overwrite");
         Type setterType = positionSetter.GetType();
         FindField(setterType, "Source").SetValue(positionSetter,
             Enum.Parse(FindField(setterType, "Source").FieldType, "Slot"));
@@ -2145,7 +2231,7 @@ public static class FountainVfxBundleBuilder
                 .Invoke(from, new object[] { to, 0, 0 });
     }
 
-    private static void AddSetAttribute(object context, Type blockBaseType, string attribute, int composition, object value, bool source = false)
+    private static object AddSetAttribute(object context, Type blockBaseType, string attribute, int composition, object value, bool source = false)
     {
         Type blockType = blockBaseType.Assembly.GetType("UnityEditor.VFX.Block.SetAttribute");
         object block = ScriptableObject.CreateInstance(blockType);
@@ -2176,6 +2262,7 @@ public static class FountainVfxBundleBuilder
         }
         context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
             .Invoke(context, new object[] { block, -1, true });
+        return block;
     }
 
     private static void AddCurveAttribute(object context, Type blockBaseType, string attribute, string composition, AnimationCurve curve)
@@ -2206,7 +2293,8 @@ public static class FountainVfxBundleBuilder
 
     private static void ConfigurePerParticleConeVelocity(object graph, object initialize, string labelPrefix,
         float coneAngleDegrees, float minimumSpeed, float maximumSpeed,
-        string speedParameter = null, string coneParameter = null, float minimumSpeedRatio = 1f)
+        string speedParameter = null, string coneParameter = null, float minimumSpeedRatio = 1f,
+        string minimumConeParameter = null)
     {
         object velocityBlock = (GetChildren(initialize) ?? Enumerable.Empty<object>()).Cast<object>()
             .FirstOrDefault(child => child.GetType().FullName == "UnityEditor.VFX.Block.SetAttribute" &&
@@ -2262,6 +2350,20 @@ public static class FountainVfxBundleBuilder
         ConfigureParticleRandom(azimuth, 0f, 2f * Mathf.PI);
         ConfigureParticleRandom(elevation, 0f, coneAngleDegrees * Mathf.Deg2Rad);
         ConfigureParticleRandom(randomSpeed, minimumSpeed, maximumSpeed);
+        if (!string.IsNullOrEmpty(minimumConeParameter))
+        {
+            EnsureFloatParameter(graph, minimumConeParameter, 0f);
+            if (string.IsNullOrEmpty(coneParameter))
+                throw new InvalidOperationException("A minimum cone angle requires a cone width parameter.");
+            EnsureFloatParameter(graph, coneParameter, coneAngleDegrees * Mathf.Deg2Rad);
+            LinkParameterToSlot(graph, minimumConeParameter, FindInputSlot(elevation, "min"));
+            object maximumCone = GetOrCreateLabeledOperator(graph,
+                "UnityEditor.VFX.Operator.Add", labelPrefix + "-cone-angle-maximum");
+            ConfigureScalarOperator(maximumCone);
+            LinkParameterToSlot(graph, minimumConeParameter, FindInputSlot(maximumCone, "a"));
+            LinkParameterToSlot(graph, coneParameter, FindInputSlot(maximumCone, "b"));
+            LinkOperatorOutput(maximumCone, elevation, FindInputSlot(elevation, "max"));
+        }
         if (!string.IsNullOrEmpty(speedParameter))
         {
             EnsureFloatParameter(graph, speedParameter, maximumSpeed);
@@ -2284,7 +2386,8 @@ public static class FountainVfxBundleBuilder
         if (!string.IsNullOrEmpty(coneParameter))
         {
             EnsureFloatParameter(graph, coneParameter, coneAngleDegrees);
-            LinkParameterToSlot(graph, coneParameter, FindInputSlot(elevation, "max"));
+            if (string.IsNullOrEmpty(minimumConeParameter))
+                LinkParameterToSlot(graph, coneParameter, FindInputSlot(elevation, "max"));
         }
         ConfigureScalarOperator(directionX);
         ConfigureScalarOperator(directionZ);
@@ -2324,6 +2427,149 @@ public static class FountainVfxBundleBuilder
             directionX, directionZ, basisX, basisY, basisZ, basisSumXY, basisSumXYZ,
             randomSpeed, velocity, velocityBlock })
             EditorUtility.SetDirty((UnityEngine.Object)node);
+    }
+
+    private static void ConfigureImpactSplashVelocity(object graph, object initialize, string labelPrefix,
+        string retentionParameter)
+    {
+        const string incomingVelocityAttribute = "direction";
+        object sourceX = EnsureAttributeComponent(graph, labelPrefix + "-incoming-velocity-x",
+            incomingVelocityAttribute, "x", "Source");
+        object sourceY = EnsureAttributeComponent(graph, labelPrefix + "-incoming-velocity-y",
+            incomingVelocityAttribute, "y", "Source");
+        object sourceZ = EnsureAttributeComponent(graph, labelPrefix + "-incoming-velocity-z",
+            incomingVelocityAttribute, "z", "Source");
+
+        object negativeY = EnsureOperator(graph, "UnityEditor.VFX.Operator.Multiply", labelPrefix + "-incoming-velocity-negative-y");
+        ConfigureScalarOperator(negativeY);
+        LinkVfxSlots(GetOutputSlot(sourceY), GetInputSlots(negativeY).Cast<object>().ElementAt(0));
+        SetOperatorInputValue(negativeY, 1, -1f);
+        object reflectedVelocity = EnsureOperator(graph, "UnityEditor.VFX.Operator.AppendVector",
+            labelPrefix + "-reflected-impact-velocity");
+        ConfigureThreeFloatAppend(reflectedVelocity);
+        object[] reflectedInputs = GetInputSlots(reflectedVelocity).Cast<object>().ToArray();
+        LinkVfxSlots(GetOutputSlot(sourceX), reflectedInputs[0]);
+        LinkVfxSlots(GetOutputSlot(negativeY), reflectedInputs[1]);
+        LinkVfxSlots(GetOutputSlot(sourceZ), reflectedInputs[2]);
+
+        object axis = EnsureOperator(graph, "UnityEditor.VFX.Operator.Normalize", labelPrefix + "-reflected-impact-axis");
+        ConfigureSafeNormalize(axis);
+        LinkVfxSlots(GetOutputSlot(reflectedVelocity), GetInputSlots(axis).Cast<object>().First());
+        object axisY = EnsureVectorSwizzle(graph, labelPrefix + "-reflected-impact-axis-y",
+            axis, "y");
+
+        object verticalAxis = EnsureCompare(graph, labelPrefix + "-impact-axis-is-vertical", "Greater");
+        LinkVfxSlots(GetOutputSlot(axisY), FindInputSlot(verticalAxis, "left"));
+        SetInputValue(FindInputSlot(verticalAxis, "right"), 0.999f);
+        object referenceAxis = EnsureVectorBranch(graph, labelPrefix + "-impact-reference-axis",
+            GetOutputSlot(verticalAxis), Vector3.right, Vector3.up);
+        object rightUnnormalized = EnsureCrossProduct(graph, labelPrefix + "-impact-right-unnormalized",
+            GetOutputSlot(referenceAxis), GetOutputSlot(axis));
+        object right = EnsureOperator(graph, "UnityEditor.VFX.Operator.Normalize", labelPrefix + "-impact-right");
+        ConfigureSafeNormalize(right);
+        LinkVfxSlots(GetOutputSlot(rightUnnormalized), GetInputSlots(right).Cast<object>().First());
+        object forward = EnsureCrossProduct(graph, labelPrefix + "-impact-forward",
+            GetOutputSlot(axis), GetOutputSlot(right));
+
+        LinkVfxSlots(GetOutputSlot(right), GetInputSlots(FindOperatorByLabel(graph, labelPrefix + "-basis-x")).Cast<object>().First());
+        LinkVfxSlots(GetOutputSlot(axis), GetInputSlots(FindOperatorByLabel(graph, labelPrefix + "-basis-y")).Cast<object>().First());
+        LinkVfxSlots(GetOutputSlot(forward), GetInputSlots(FindOperatorByLabel(graph, labelPrefix + "-basis-z")).Cast<object>().First());
+
+        object impactSpeed = EnsureOperator(graph, "UnityEditor.VFX.Operator.Length", labelPrefix + "-impact-speed");
+        LinkVfxSlots(GetOutputSlot(reflectedVelocity), GetInputSlots(impactSpeed).Cast<object>().First());
+        EnsureFloatParameter(graph, retentionParameter, 0.2f);
+        object maximumSplashSpeed = EnsureOperator(graph, "UnityEditor.VFX.Operator.Multiply",
+            labelPrefix + "-maximum-splash-speed");
+        ConfigureScalarOperator(maximumSplashSpeed);
+        LinkVfxSlots(GetOutputSlot(impactSpeed), GetInputSlots(maximumSplashSpeed).Cast<object>().ElementAt(0));
+        LinkParameterToSlot(graph, retentionParameter, GetInputSlots(maximumSplashSpeed).Cast<object>().ElementAt(1));
+        object minimumSplashSpeed = EnsureOperator(graph, "UnityEditor.VFX.Operator.Multiply",
+            labelPrefix + "-minimum-splash-speed");
+        ConfigureScalarOperator(minimumSplashSpeed);
+        LinkVfxSlots(GetOutputSlot(maximumSplashSpeed), GetInputSlots(minimumSplashSpeed).Cast<object>().ElementAt(0));
+        SetOperatorInputValue(minimumSplashSpeed, 1, 0.5f);
+
+        object randomSpeed = FindOperatorByLabel(graph, labelPrefix + "-speed");
+        LinkVfxSlots(GetOutputSlot(minimumSplashSpeed), FindInputSlot(randomSpeed, "min"));
+        LinkVfxSlots(GetOutputSlot(maximumSplashSpeed), FindInputSlot(randomSpeed, "max"));
+        EditorUtility.SetDirty((UnityEngine.Object)initialize);
+    }
+
+    private static object EnsureSwizzle(object graph, string label, object vectorOutput, string component)
+    {
+        object swizzle = EnsureOperator(graph, "UnityEditor.VFX.Operator.Swizzle", label);
+        FindField(swizzle.GetType(), "mask").SetValue(swizzle, component);
+        swizzle.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(swizzle, new object[] { false });
+        LinkOperatorOutput(vectorOutput, swizzle, 0);
+        return swizzle;
+    }
+
+    private static object EnsureVectorSwizzle(object graph, string label, object vectorSource, string component)
+    {
+        object vector4 = EnsureOperator(graph, "UnityEditor.VFX.Operator.AppendVector", label + "-vector4");
+        MethodInfo setOperandType = vector4.GetType().GetMethod("SetOperandType", new[] { typeof(int), typeof(Type) });
+        if (setOperandType == null)
+            throw new InvalidOperationException("Unity VFX AppendVector cannot promote the impact axis for component selection.");
+        setOperandType.Invoke(vector4, new[] { (object)0, GetSlotValueType(GetOutputSlot(vectorSource)) });
+        setOperandType.Invoke(vector4, new object[] { 1, typeof(float) });
+        vector4.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(vector4, new object[] { false });
+        SetOperatorInputValue(vector4, 1, 0f);
+        LinkOperatorOutput(vectorSource, vector4, 0);
+        return EnsureSwizzle(graph, label, vector4, component);
+    }
+
+    private static object EnsureVectorBranch(object graph, string label, object predicateOutput,
+        Vector3 trueValue, Vector3 falseValue)
+    {
+        object branch = EnsureOperator(graph, "UnityEditor.VFX.Operator.Branch", label);
+        MethodInfo setOperandType = branch.GetType().GetMethod("SetOperandType", new[] { typeof(Type) });
+        if (setOperandType == null)
+            throw new InvalidOperationException("Unity VFX Graph Branch operator cannot create a Vector3 basis.");
+        setOperandType.Invoke(branch, new object[] { typeof(Vector3) });
+        branch.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
+            ?.Invoke(branch, new object[] { false });
+        LinkVfxSlots(predicateOutput, FindInputSlot(branch, "predicate"));
+        SetVectorInputValue(FindInputSlot(branch, "True"), trueValue);
+        SetVectorInputValue(FindInputSlot(branch, "False"), falseValue);
+        return branch;
+    }
+
+    private static void SetVectorInputValue(object slot, Vector3 value)
+    {
+        Type slotType = GetSlotValueType(slot);
+        if (slotType == typeof(Vector3))
+        {
+            slot.GetType().GetProperty("value").SetValue(slot, value);
+            return;
+        }
+        object wrappedValue = Activator.CreateInstance(slotType);
+        FieldInfo vectorField = FindField(slotType, "vector");
+        if (vectorField == null)
+            throw new InvalidOperationException("Cannot assign a Vector3 to VFX slot type " + slotType.FullName + ".");
+        vectorField.SetValue(wrappedValue, value);
+        slot.GetType().GetProperty("value").SetValue(slot, wrappedValue);
+    }
+
+    private static object EnsureCrossProduct(object graph, string label, object left, object right)
+    {
+        object cross = EnsureOperator(graph, "UnityEditor.VFX.Operator.CrossProduct", label);
+        object[] inputs = GetInputSlots(cross).Cast<object>().ToArray();
+        if (inputs.Length < 2)
+            throw new InvalidOperationException("Unity VFX Cross Product operator must have two vector inputs.");
+        LinkVfxSlots(left, inputs[0]);
+        LinkVfxSlots(right, inputs[1]);
+        return cross;
+    }
+
+    private static object FindOperatorByLabel(object graph, string label)
+    {
+        object node = (GetChildren(graph) ?? Enumerable.Empty<object>()).Cast<object>().FirstOrDefault(child =>
+            string.Equals(((UnityEngine.Object)child).name, label, StringComparison.Ordinal));
+        if (node == null)
+            throw new InvalidOperationException("Fountain impact velocity graph is missing operator '" + label + "'.");
+        return node;
     }
 
     private static void RemoveLabeledOperator(object graph, string label)
@@ -2569,11 +2815,14 @@ public static class FountainVfxBundleBuilder
         const string oldWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.98,\"g\":0.995,\"b\":1.0,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":1.0,\"g\":1.0,\"b\":1.0,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.98,\"time\":0.10000763088464737},{\"alpha\":0.94,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
         const string templateWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":1.0,\"g\":1.0,\"b\":1.0,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":1.0,\"g\":1.0,\"b\":1.0,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":1.0,\"time\":0.10000763088464737},{\"alpha\":1.0,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
         const string previousWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.76,\"g\":0.86,\"b\":0.92,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":0.88,\"g\":0.94,\"b\":0.98,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.7,\"time\":0.10000763088464737},{\"alpha\":0.58,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
-        const string shadedWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.84,\"g\":0.92,\"b\":0.96,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":0.9,\"g\":0.95,\"b\":0.98,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.7,\"time\":0.10000763088464737},{\"alpha\":0.58,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
+        const string currentShadedWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.84,\"g\":0.92,\"b\":0.96,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":0.9,\"g\":0.95,\"b\":0.98,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":0.7,\"time\":0.10000763088464737},{\"alpha\":0.58,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
+        const string shadedWaterGradient = "\"colorKeys\":[{\"color\":{\"r\":0.84,\"g\":0.92,\"b\":0.96,\"a\":1.0},\"time\":0.0},{\"color\":{\"r\":0.9,\"g\":0.95,\"b\":0.98,\"a\":1.0},\"time\":1.0}],\"alphaKeys\":[{\"alpha\":0.0,\"time\":0.0},{\"alpha\":1.0,\"time\":0.10000763088464737},{\"alpha\":0.8285714387893677,\"time\":0.800000011920929},{\"alpha\":0.0,\"time\":1.0}]";
         if (graphText.Contains(previousWaterGradient))
             graphText = graphText.Replace(previousWaterGradient, shadedWaterGradient);
         else if (graphText.Contains(templateWaterGradient))
             graphText = graphText.Replace(templateWaterGradient, shadedWaterGradient);
+        else if (graphText.Contains(currentShadedWaterGradient))
+            graphText = graphText.Replace(currentShadedWaterGradient, shadedWaterGradient);
         else
             graphText = ReplaceSerializedValue(graphText, oldWaterGradient, shadedWaterGradient);
         graphText = Regex.Replace(graphText,

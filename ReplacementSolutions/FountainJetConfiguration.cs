@@ -13,14 +13,17 @@ namespace AutomaticTextureReplacer
         public float RotationY;
         public float RotationZ;
         public float InitialSpeed = 17.15f;
-        public float ConeAngle = 2f;
+        public float JetConeWidth = 2f;
         public float ParticleSize = 1f;
         public float MaxAngularSpeed = 360f;
         public float Density = 1f;
+        public float DropletOpacity = 0.7f;
+        public float SplashOpacity = 0.68f;
         public float FoamOpacity = 0.1f;
         public int DropletCount = 12;
-        public float DropletSpeed = 3.5f;
-        public float DropletConeAngle = 45f;
+        public float MomentumRetentionCoefficient = 0.2f;
+        public float JetConeMinAngle;
+        public float SplashConeWidth = 45f;
         public float SplashSizeMultiplier = 0.4f;
 
         public static FountainJetConfiguration CreateDefault() => new FountainJetConfiguration();
@@ -35,14 +38,17 @@ namespace AutomaticTextureReplacer
             RotationY = Mathf.Clamp(RotationY, -180f, 180f);
             RotationZ = Mathf.Clamp(RotationZ, -180f, 180f);
             InitialSpeed = Mathf.Clamp(InitialSpeed, 0f, 50f);
-            ConeAngle = Mathf.Clamp(ConeAngle, 0f, 90f);
+            JetConeWidth = Mathf.Clamp(JetConeWidth, 0f, 90f);
             ParticleSize = Mathf.Clamp(ParticleSize, 0.1f, 5f);
             MaxAngularSpeed = Mathf.Clamp(MaxAngularSpeed, 0f, 1440f);
             Density = Mathf.Clamp(Density, 0f, 10f);
+            DropletOpacity = Mathf.Clamp01(DropletOpacity);
+            SplashOpacity = Mathf.Clamp01(SplashOpacity);
             FoamOpacity = Mathf.Clamp01(FoamOpacity);
             DropletCount = Mathf.Clamp(DropletCount, 0, 100);
-            DropletSpeed = Mathf.Clamp(DropletSpeed, 0f, 20f);
-            DropletConeAngle = Mathf.Clamp(DropletConeAngle, 0f, 90f);
+            MomentumRetentionCoefficient = Mathf.Clamp01(MomentumRetentionCoefficient);
+            JetConeMinAngle = Mathf.Clamp(JetConeMinAngle, 0f, 90f);
+            SplashConeWidth = Mathf.Clamp(SplashConeWidth, 0f, 90f);
             SplashSizeMultiplier = Mathf.Clamp(SplashSizeMultiplier, 0f, 1f);
         }
     }

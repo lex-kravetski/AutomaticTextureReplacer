@@ -41,7 +41,7 @@ namespace AutomaticTextureReplacer
         private const float DensityReferenceCutoffY = 0.8f;
         private const float DensityMaxParticleRate = 100000f;
         private static readonly double s_ReferenceDensityMetric = CalculateDensityMetric(
-            DensityReferenceSpeed, DensityReferenceConeAngle, DensityReferenceSize,
+            DensityReferenceSpeed, 0f, DensityReferenceConeAngle, DensityReferenceSize,
             DensityReferenceSourceY, DensityReferenceCutoffY, Vector3.up);
         public const string FountainJetProfileId = "large-fountain-01.center";
         private static readonly Dictionary<string, FountainJetConfiguration> s_Configurations =
@@ -450,7 +450,8 @@ namespace AutomaticTextureReplacer
             Game.Objects.Transform fountainTransform)
         {
             SetFloat(effect, "FountainJetSpeed", configuration.InitialSpeed);
-            SetFloat(effect, "FountainJetConeAngle", configuration.ConeAngle * Mathf.Deg2Rad);
+            SetFloat(effect, "FountainJetConeWidth", configuration.JetConeWidth * Mathf.Deg2Rad);
+            SetFloat(effect, "FountainJetConeMinAngle", configuration.JetConeMinAngle * Mathf.Deg2Rad);
             SetFloat(effect, "FountainDropletSize", configuration.ParticleSize);
             // VFX Graph angle attributes are degrees, so angularVelocityZ is degrees per second.
             SetFloat(effect, "FountainDropletMaxAngularSpeed", configuration.MaxAngularSpeed);
@@ -467,9 +468,11 @@ namespace AutomaticTextureReplacer
                 (coneRotationUnity * Vector3.up);
             SetFloat(effect, "FountainParticleRate", CalculateParticleRate(configuration, worldJetDirection));
             UnityEngine.Transform effectTransform = effect.transform;
+            SetFloat(effect, "FountainDropletOpacity", configuration.DropletOpacity);
             SetFloat(effect, "FountainFoamOpacity", configuration.FoamOpacity);
-            SetFloat(effect, "FountainDropletSpeed", configuration.DropletSpeed);
-            SetFloat(effect, "FountainDropletConeAngle", configuration.DropletConeAngle * Mathf.Deg2Rad);
+            SetFloat(effect, "FountainSplashOpacity", configuration.SplashOpacity);
+            SetFloat(effect, "FountainSplashMomentumRetention", configuration.MomentumRetentionCoefficient);
+            SetFloat(effect, "FountainSplashConeWidth", configuration.SplashConeWidth * Mathf.Deg2Rad);
             SetFloat(effect, "FountainSplashSizeMultiplier", configuration.SplashSizeMultiplier);
             SetFloat(effect, "FountainSplashFoamSizeMultiplier", configuration.SplashSizeMultiplier);
             if (effect.HasUInt("FountainDropletCount"))
@@ -481,7 +484,8 @@ namespace AutomaticTextureReplacer
             if (configuration.Density <= 0f || s_ReferenceDensityMetric <= 0d)
                 return 0f;
 
-            double metric = CalculateDensityMetric(configuration.InitialSpeed, configuration.ConeAngle,
+            double metric = CalculateDensityMetric(configuration.InitialSpeed, configuration.JetConeMinAngle,
+                configuration.JetConeWidth,
                 configuration.ParticleSize, configuration.PositionY, DensityReferenceCutoffY,
                 worldJetDirection);
             if (metric <= 0d || double.IsNaN(metric) || double.IsInfinity(metric))
@@ -491,7 +495,8 @@ namespace AutomaticTextureReplacer
             return (float)Math.Min(DensityMaxParticleRate, Math.Max(0d, rate));
         }
 
-        private static double CalculateDensityMetric(float speed, float coneAngleDegrees, float particleSize,
+        private static double CalculateDensityMetric(float speed, float coneMinAngleDegrees,
+            float coneWidthDegrees, float particleSize,
             float sourceY, float cutoffY, Vector3 jetDirection)
         {
             const double gravity = 9.81d;
@@ -503,35 +508,41 @@ namespace AutomaticTextureReplacer
 
             double particleDiameter = meanParticleDiameter * Math.Max(0.1d, particleSize);
             double particleRadius = particleDiameter * 0.5d;
-            double halfAngle = Math.Max(0d, Math.Min(90d, coneAngleDegrees)) * pi / 180d;
+            double minAngle = Math.Max(0d, Math.Min(90d, coneMinAngleDegrees)) * pi / 180d;
+            double coneWidth = Math.Max(0d, Math.Min(90d, coneWidthDegrees)) * pi / 180d;
+            double maxAngle = Math.Min(pi, minAngle + coneWidth);
             double tilt = Math.Acos(Math.Max(-1d, Math.Min(1d, jetDirection.normalized.y)));
 
-            // The highest ray is the cone edge nearest vertical. Its ballistic
-            // apex distance defines the approximate plume length; source tilt
-            // therefore changes the volume even though gravity stays vertical.
-            double apexTilt = Math.Max(0d, tilt - halfAngle);
+            // Model the plume as a hollow cone: subtract the inner cone's solid
+            // angle from the outer cone. The nearest ray to vertical determines
+            // the ballistic apex even when the cone is tilted or hollow.
+            double apexTilt = tilt < minAngle
+                ? minAngle - tilt
+                : tilt > maxAngle ? tilt - maxAngle : 0d;
             double verticalSpeed = Math.Max(0d, speed) * Math.Cos(apexTilt);
+            verticalSpeed = Math.Max(0d, verticalSpeed);
             double apexTime = verticalSpeed / gravity;
             double horizontalOffset = Math.Max(0d, speed) * Math.Sin(apexTilt) * apexTime;
             double verticalOffset = verticalSpeed * verticalSpeed / (2d * gravity);
             double coneLength = Math.Sqrt(horizontalOffset * horizontalOffset + verticalOffset * verticalOffset);
             coneLength = Math.Max(coneLength, particleDiameter);
 
-            // Expand the angular envelope by one particle radius so a zero-angle
-            // stream still has a finite volume. Solid angle keeps the estimate
-            // finite when the configured cone reaches 90 degrees.
-            double effectiveHalfAngle = Math.Min(pi * 0.5d,
-                halfAngle + Math.Atan2(particleRadius, Math.Max(coneLength, minimumDistance)));
-            double solidAngle = 2d * pi * (1d - Math.Cos(effectiveHalfAngle));
+            // Expand both edges by a particle radius so a zero-width jet still
+            // has a finite volume. The solid-angle difference removes the
+            // central cone and remains valid up to a 180-degree outer angle.
+            double angularPadding = Math.Atan2(particleRadius, Math.Max(coneLength, minimumDistance));
+            double effectiveInnerAngle = Math.Max(0d, minAngle - angularPadding);
+            double effectiveOuterAngle = Math.Min(pi, maxAngle + angularPadding);
+            double solidAngle = 2d * pi * (Math.Cos(effectiveInnerAngle) - Math.Cos(effectiveOuterAngle));
             double coneVolume = solidAngle * coneLength * coneLength * coneLength / 3d;
             double particleVolume = pi * particleDiameter * particleDiameter * particleDiameter / 6d;
 
             // Estimate plume residence time with a reference height, independent
             // of the prop's collision surface. The actual particles collide with
             // the prepared prop SDF and are otherwise killed below local Y=-0.5.
-            double meanCosElevation = halfAngle < minimumDistance
-                ? 1d
-                : Math.Sin(halfAngle) / halfAngle;
+            double meanCosElevation = coneWidth < minimumDistance
+                ? Math.Cos(minAngle)
+                : (Math.Sin(maxAngle) - Math.Sin(minAngle)) / coneWidth;
             double meanVerticalSpeed = Math.Max(0d, speed) * meanSpeedRatio *
                 jetDirection.normalized.y * meanCosElevation;
             double cutoffDelta = cutoffY - sourceY;
@@ -625,6 +636,10 @@ namespace AutomaticTextureReplacer
                 if (effect.gameObject.activeSelf != withinLod)
                     effect.gameObject.SetActive(withinLod);
 
+                // A zero play rate scales the VFX delta time, but explicitly pause
+                // the component as well so GPU event systems and their age-based
+                // splash alpha curves cannot advance while the simulation is paused.
+                effect.pause = simulationPaused;
                 if (withinLod)
                     effect.playRate = gamePlayRate;
             }
