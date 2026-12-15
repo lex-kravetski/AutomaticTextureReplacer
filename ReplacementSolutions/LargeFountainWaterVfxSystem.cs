@@ -13,7 +13,6 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
-using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
 using UnityEngine.VFX;
@@ -34,7 +33,6 @@ namespace AutomaticTextureReplacer
         private const int FountainDiscoveryIntervalFrames = 120;
         private const float TreeWindAccelerationScale = 0.18f;
         private const string WindAccelerationProperty = "FountainWindAcceleration";
-        private const double MinimumParticleDiagnosticInterval = 1000d;
         private const float DensityReferenceRate = 3000f;
         private const float DensityReferenceSpeed = 17.15f;
         private const float DensityReferenceConeAngle = 2f;
@@ -74,8 +72,6 @@ namespace AutomaticTextureReplacer
         {
             public VisualEffect Effect;
             public string ProfileId;
-            public double DiagnosticParticleAccumulator;
-            public long DiagnosticParticleCount;
         }
 
         private sealed class PreparedPropCollision : IDisposable
@@ -83,7 +79,6 @@ namespace AutomaticTextureReplacer
             public Mesh CombinedMesh;
             public MeshToSDFBaker Baker;
             public Bounds Bounds;
-            public bool SourceCollisionProbeRequested;
 
             public Texture DistanceField => Baker?.SdfTexture;
             public Matrix4x4 FieldTransform => Matrix4x4.TRS(Bounds.center, Quaternion.identity, Bounds.size);
@@ -424,16 +419,6 @@ namespace AutomaticTextureReplacer
 
         private void CreatePropWaterJet(Entity prop, string profileId, PreparedPropCollision collision)
         {
-            if (collision != null && !collision.SourceCollisionProbeRequested)
-            {
-                collision.SourceCollisionProbeRequested = true;
-                FountainJetConfiguration configuration = GetConfiguration(profileId);
-                Game.Objects.Transform instanceTransform = EntityManager.GetComponentData<Game.Objects.Transform>(prop);
-                Vector3 configuredSource = new Vector3(
-                    configuration.PositionX, configuration.PositionY, configuration.PositionZ);
-                LogSourceCollisionProbe(collision, configuration, instanceTransform, configuredSource);
-            }
-
             GameObject effectObject = new GameObject("Prop Water Jet - " + profileId)
             {
                 hideFlags = HideFlags.HideAndDontSave,
@@ -461,136 +446,6 @@ namespace AutomaticTextureReplacer
             m_FountainEffects.Add(prop, jet);
         }
 
-        private static void LogSourceCollisionProbe(PreparedPropCollision collision,
-            FountainJetConfiguration configuration, Game.Objects.Transform instanceTransform, Vector3 actualSource)
-        {
-            RenderTexture sdf = collision.DistanceField as RenderTexture;
-            if (sdf == null)
-            {
-                Mod.Log.Warn("Fountain source collision probe skipped: the prepared SDF texture is missing.");
-                return;
-            }
-
-            Vector3 localSource = new Vector3(configuration.PositionX, configuration.PositionY, configuration.PositionZ);
-            Quaternion worldRotation = ToUnityQuaternion(instanceTransform.m_Rotation);
-            Matrix4x4 instanceLocalToWorld = Matrix4x4.TRS(instanceTransform.m_Position, worldRotation, Vector3.one);
-            Vector3 worldOrigin = instanceTransform.m_Position;
-            Vector3 worldSource = instanceLocalToWorld.MultiplyPoint3x4(localSource);
-            Vector3 worldActualSource = instanceLocalToWorld.MultiplyPoint3x4(actualSource);
-            Vector3 localPlanePoint = new Vector3(0f, 0.1f, 0f);
-            Vector3 worldPlanePoint = instanceLocalToWorld.MultiplyPoint3x4(localPlanePoint);
-            Mod.Log.InfoFormat(
-                "Fountain coordinate probe: instanceOriginWorld={0}, configuredLocalSource={1}, vfxLocalSource={2}, configuredWorldSource={3}, vfxWorldSource={4}, localPlanePoint={5}, worldPlanePoint={6}, vfxSpace=Local.",
-                worldOrigin.ToString("F3"), localSource.ToString("F3"), actualSource.ToString("F3"),
-                worldSource.ToString("F3"), worldActualSource.ToString("F3"),
-                localPlanePoint.ToString("F3"), worldPlanePoint.ToString("F3"));
-
-            Vector3[] samplePositions =
-            {
-                actualSource,
-                actualSource + Vector3.up * 0.02f,
-                actualSource + Vector3.up * 0.1f,
-            };
-            Vector3Int grid = collision.Baker.GetGridSize();
-            Vector3 fieldSize = collision.Bounds.size;
-            Vector3 fieldCenter = collision.Bounds.center;
-            float sdfScale = Mathf.Max(fieldSize.x, Mathf.Max(fieldSize.y, fieldSize.z));
-            Mod.Log.InfoFormat(
-                "Fountain SDF texture: dimension={0}, size=({1}, {2}, {3}), format={4}.",
-                sdf.dimension, sdf.width, sdf.height, sdf.volumeDepth, sdf.graphicsFormat);
-            AsyncGPUReadback.Request(sdf, 0, 0, sdf.width, 0, sdf.height, 0, sdf.volumeDepth,
-                GraphicsFormat.R32_SFloat, request =>
-            {
-                if (request.hasError)
-                {
-                    Mod.Log.Warn("Fountain source collision probe failed: AsyncGPUReadback could not read the prepared SDF.");
-                    return;
-                }
-
-                int sliceLength = sdf.width * sdf.height;
-                float[] samples = new float[sliceLength * sdf.volumeDepth];
-                int copiedSliceCount = 0;
-                for (int sliceIndex = 0; sliceIndex < sdf.volumeDepth; sliceIndex++)
-                {
-                    NativeArray<float> slice = request.GetData<float>(sliceIndex);
-                    if (slice.Length < sliceLength)
-                        continue;
-                    for (int sampleIndex = 0; sampleIndex < sliceLength; sampleIndex++)
-                        samples[sliceIndex * sliceLength + sampleIndex] = slice[sampleIndex];
-                    copiedSliceCount++;
-                }
-                int finiteSampleCount = 0;
-                float minimumSample = float.PositiveInfinity;
-                float maximumSample = float.NegativeInfinity;
-                for (int i = 0; i < samples.Length; i++)
-                {
-                    float value = samples[i];
-                    if (float.IsNaN(value) || float.IsInfinity(value))
-                        continue;
-                    finiteSampleCount++;
-                    minimumSample = Mathf.Min(minimumSample, value);
-                    maximumSample = Mathf.Max(maximumSample, value);
-                }
-                Mod.Log.InfoFormat(
-                    "Fountain SDF readback: format={0}, grid={1}, slices={2}/{3}, values={4}, expected={5}, finite={6}, min={7:F5}, max={8:F5}.",
-                    sdf.graphicsFormat, grid, copiedSliceCount, sdf.volumeDepth, samples.Length,
-                    grid.x * grid.y * grid.z, finiteSampleCount, minimumSample, maximumSample);
-                for (int i = 0; i < samplePositions.Length; i++)
-                {
-                    Vector3 localPosition = samplePositions[i];
-                    Vector3 fieldPosition = new Vector3(
-                        (localPosition.x - fieldCenter.x) / fieldSize.x,
-                        (localPosition.y - fieldCenter.y) / fieldSize.y,
-                        (localPosition.z - fieldCenter.z) / fieldSize.z);
-                    Vector3 uvw = new Vector3(
-                        Mathf.Clamp01(fieldPosition.x + 0.5f),
-                        Mathf.Clamp01(fieldPosition.y + 0.5f),
-                        Mathf.Clamp01(fieldPosition.z + 0.5f));
-                    float normalizedDistance = SampleSdfTrilinear(samples, grid, uvw);
-                    float distance = normalizedDistance * sdfScale;
-                    float outsideDistance = Mathf.Max(Mathf.Abs(fieldPosition.x),
-                        Mathf.Max(Mathf.Abs(fieldPosition.y), Mathf.Abs(fieldPosition.z)));
-                    bool collisionSdfWouldKillHere = distance <= 0f && outsideDistance < 0.5f;
-                    Mod.Log.InfoFormat(
-                        "Fountain SDF probe: localPosition={0}, fieldUVW={1}, signedDistance={2:F5}, outsideDistance={3:F5}, collisionSdfWouldKill={4}.",
-                        localPosition.ToString("F3"), uvw.ToString("F4"), distance, outsideDistance,
-                        collisionSdfWouldKillHere);
-                }
-            });
-        }
-
-        private static float SampleSdfTrilinear(float[] values, Vector3Int size, Vector3 uvw)
-        {
-            float x = Mathf.Clamp(uvw.x * size.x - 0.5f, 0f, size.x - 1f);
-            float y = Mathf.Clamp(uvw.y * size.y - 0.5f, 0f, size.y - 1f);
-            float z = Mathf.Clamp(uvw.z * size.z - 0.5f, 0f, size.z - 1f);
-            int x0 = Mathf.FloorToInt(x);
-            int y0 = Mathf.FloorToInt(y);
-            int z0 = Mathf.FloorToInt(z);
-            int x1 = Mathf.Min(x0 + 1, size.x - 1);
-            int y1 = Mathf.Min(y0 + 1, size.y - 1);
-            int z1 = Mathf.Min(z0 + 1, size.z - 1);
-            float tx = x - x0;
-            float ty = y - y0;
-            float tz = z - z0;
-
-            float c00 = Mathf.Lerp(ReadSdfVoxel(values, size, x0, y0, z0),
-                ReadSdfVoxel(values, size, x1, y0, z0), tx);
-            float c10 = Mathf.Lerp(ReadSdfVoxel(values, size, x0, y1, z0),
-                ReadSdfVoxel(values, size, x1, y1, z0), tx);
-            float c01 = Mathf.Lerp(ReadSdfVoxel(values, size, x0, y0, z1),
-                ReadSdfVoxel(values, size, x1, y0, z1), tx);
-            float c11 = Mathf.Lerp(ReadSdfVoxel(values, size, x0, y1, z1),
-                ReadSdfVoxel(values, size, x1, y1, z1), tx);
-            return Mathf.Lerp(Mathf.Lerp(c00, c10, ty), Mathf.Lerp(c01, c11, ty), tz);
-        }
-
-        private static float ReadSdfVoxel(float[] values, Vector3Int size, int x, int y, int z)
-        {
-            int index = x + size.x * (y + size.y * z);
-            return index >= 0 && index < values.Length ? values[index] : float.NaN;
-        }
-
         private static void ApplyJetConfiguration(VisualEffect effect, FountainJetConfiguration configuration,
             Game.Objects.Transform fountainTransform)
         {
@@ -601,6 +456,7 @@ namespace AutomaticTextureReplacer
             SetFloat(effect, "FountainDropletMaxAngularSpeed", configuration.MaxAngularSpeed);
             SetVector3(effect, "FountainJetSourcePosition", new Vector3(
                 configuration.PositionX, configuration.PositionY, configuration.PositionZ));
+            SetFloat(effect, "FountainSafetyPlaneLocalY", 0.1f);
             quaternion coneRotation = quaternion.EulerXYZ(math.radians(new float3(
                 configuration.RotationX, configuration.RotationY, configuration.RotationZ)));
             Quaternion coneRotationUnity = ToUnityQuaternion(coneRotation);
@@ -770,58 +626,11 @@ namespace AutomaticTextureReplacer
                     effect.gameObject.SetActive(withinLod);
 
                 if (withinLod)
-                {
                     effect.playRate = gamePlayRate;
-                    UpdateParticleDiagnostics(jet, effect);
-                }
             }
 
             foreach (Entity entity in m_EntitiesToRemove)
                 m_FountainEffects.Remove(entity);
-        }
-
-        private static void UpdateParticleDiagnostics(FountainJetInstance jet, VisualEffect effect)
-        {
-            if (!effect.isActiveAndEnabled || effect.culled || effect.playRate <= 0f ||
-                !effect.HasFloat("FountainParticleRate"))
-                return;
-
-            double particlesPerSecond = effect.GetFloat("FountainParticleRate") * effect.playRate;
-            if (particlesPerSecond <= 0d || double.IsNaN(particlesPerSecond) ||
-                double.IsInfinity(particlesPerSecond))
-                return;
-
-            double reportInterval = Math.Max(MinimumParticleDiagnosticInterval, particlesPerSecond);
-            jet.DiagnosticParticleAccumulator += particlesPerSecond * UnityEngine.Time.unscaledDeltaTime;
-            if (jet.DiagnosticParticleAccumulator < reportInterval)
-                return;
-
-            long estimatedSinceLastLog = (long)jet.DiagnosticParticleAccumulator;
-            jet.DiagnosticParticleCount += estimatedSinceLastLog;
-            jet.DiagnosticParticleAccumulator = 0d;
-
-            Vector3 source = effect.HasVector3("FountainJetSourcePosition")
-                ? effect.GetVector3("FountainJetSourcePosition")
-                : Vector3.zero;
-            var particleSystemNames = new List<string>();
-            effect.GetParticleSystemNames(particleSystemNames);
-            string particleSystems = string.Join(",", particleSystemNames.Select(name =>
-            {
-                VFXParticleSystemInfo info = effect.GetParticleSystemInfo(name);
-                return string.Format("{0}:alive={1},capacity={2},sleeping={3}",
-                    name, info.aliveCount, info.capacity, info.sleeping);
-            }));
-            Mod.Log.InfoFormat(
-                "Fountain particle checkpoint: estimatedSinceLastLog={0}, estimatedTotal={1}, source={2}, rate={3:0.##}, active={4}, culled={5}, alive={6}, anyAwake={7}, systems=[{8}]",
-                estimatedSinceLastLog,
-                jet.DiagnosticParticleCount,
-                source.ToString("F3"),
-                effect.GetFloat("FountainParticleRate"),
-                effect.isActiveAndEnabled,
-                effect.culled,
-                effect.aliveParticleCount,
-                effect.HasAnySystemAwake(),
-                particleSystems);
         }
 
         private void UpdateFountainWindInput(VisualEffect effect, quaternion worldRotation,
