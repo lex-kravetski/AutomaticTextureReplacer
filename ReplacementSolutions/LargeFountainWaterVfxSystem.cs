@@ -32,6 +32,8 @@ namespace AutomaticTextureReplacer
         private const string DropletRefractionAlphaMapAssetName = "assets/effects/waterdropletrefraction.png";
         private const string DropletRefractionFullMapAssetName = "assets/effects/waterdropletrefractionfull.png";
         private const float LodDistance = 300f;
+        private const float RefractionFullStrengthDistance = 20f;
+        private const float RefractionFadeOutDistance = 120f;
         private const int FountainDiscoveryIntervalFrames = 120;
         private const float TreeWindAccelerationScale = 0.18f;
         private const string WindAccelerationProperty = "FountainWindAcceleration";
@@ -63,7 +65,6 @@ namespace AutomaticTextureReplacer
         private Texture2D m_DropletRefractionAlphaMap;
         private Texture2D m_DropletRefractionFullMap;
         private bool m_EffectLoadAttempted;
-        private bool m_RefractionStatusLogged;
         private bool m_LastInjectEnabled;
         private int m_FountainDiscoveryCooldown;
         private int m_SearchCooldown;
@@ -77,6 +78,9 @@ namespace AutomaticTextureReplacer
         {
             public VisualEffect Effect;
             public string ProfileId;
+            public Texture2D RefractionMap;
+            public Vector2 RefractionScale;
+            public bool HasRefractionScale;
         }
 
         private sealed class PreparedPropCollision : IDisposable
@@ -389,9 +393,6 @@ namespace AutomaticTextureReplacer
                     96, prepared.CombinedMesh, signPassesCount: 2, sdfOffset: 0.01f);
                 prepared.Bounds.size = prepared.Baker.GetActualBoxSize();
                 prepared.Baker.BakeSDF();
-                Mod.Log.InfoFormat("Prepared prop collision field: prop='{0}', mesh parts={1}, triangles={2}, grid={3}.",
-                    propPrefab.name, acquiredGeometries.Count, triangles.Count / 3,
-                    prepared.Baker.GetGridSize());
                 PreparedPropCollision result = prepared;
                 prepared = null;
                 return result;
@@ -457,6 +458,7 @@ namespace AutomaticTextureReplacer
             {
                 Effect = effect,
                 ProfileId = profileId,
+                RefractionMap = refractionMap,
             };
             effect.Play();
             effect.playRate = 0f;
@@ -486,11 +488,6 @@ namespace AutomaticTextureReplacer
             SetFloat(effect, "FountainParticleRate", CalculateParticleRate(configuration, worldJetDirection));
             UnityEngine.Transform effectTransform = effect.transform;
             SetFloat(effect, "FountainDropletOpacity", configuration.DropletOpacity);
-            if (effect.HasVector2("FountainDropletRefractionScale"))
-            {
-                float refraction = configuration.DropletRefractionStrength;
-                effect.SetVector2("FountainDropletRefractionScale", new Vector2(refraction, refraction));
-            }
             SetFloat(effect, "FountainFoamOpacity", configuration.FoamOpacity);
             SetFloat(effect, "FountainSplashOpacity", configuration.SplashOpacity);
             SetFloat(effect, "FountainSplashMomentumRetention", configuration.MomentumRetentionCoefficient);
@@ -613,13 +610,10 @@ namespace AutomaticTextureReplacer
             Vector3 cameraPosition = mainCamera == null ? Vector3.zero : mainCamera.transform.position;
             bool canCullByDistance = mainCamera != null;
             WindVolumeComponent windVolume = null;
-            bool cameraDistortionEnabled = false;
             if (mainCamera != null)
             {
                 HDCamera hdCamera = HDCamera.GetOrCreate(mainCamera);
                 windVolume = hdCamera?.volumeStack?.GetComponent<WindVolumeComponent>();
-                cameraDistortionEnabled = hdCamera != null &&
-                    hdCamera.frameSettings.IsEnabled(FrameSettingsField.Distortion);
             }
             Vector3 worldWindAcceleration = GetTreeWindAcceleration(windVolume, UnityEngine.Time.time);
             float deltaTime = World.Time.DeltaTime;
@@ -645,25 +639,16 @@ namespace AutomaticTextureReplacer
 
                 Game.Objects.Transform fountainTransform = EntityManager.GetComponentData<Game.Objects.Transform>(entity);
                 FountainJetConfiguration configuration = GetConfiguration(jet.ProfileId);
-                if (!m_RefractionStatusLogged && mainCamera != null)
-                {
-                    Mod.Log.InfoFormat(
-                        "Fountain refraction status: cameraDistortionEnabled={0}, graphPropertyAvailable={1}, strength={2:0.00}.",
-                        cameraDistortionEnabled, effect.HasVector2("FountainDropletRefractionScale"),
-                        configuration.DropletRefractionStrength);
-                    m_RefractionStatusLogged = true;
-                }
                 UnityEngine.Transform effectTransform = effect.transform;
                 Vector3 fountainPosition = fountainTransform.m_Position;
 
                 effectTransform.SetPositionAndRotation(fountainPosition, ToUnityQuaternion(fountainTransform.m_Rotation));
                 effectTransform.localScale = Vector3.one;
                 ApplyJetConfiguration(effect, configuration, fountainTransform);
-                Texture2D refractionMap = configuration.DropletRefractionAlphaMask
-                    ? m_DropletRefractionAlphaMap
-                    : m_DropletRefractionFullMap;
-                if (refractionMap != null && effect.HasTexture("FountainDropletRefractionMap"))
-                    effect.SetTexture("FountainDropletRefractionMap", refractionMap);
+                float cameraDistance = canCullByDistance
+                    ? Vector3.Distance(cameraPosition, fountainPosition)
+                    : 0f;
+                UpdateRefractionLod(jet, configuration, cameraDistance);
 
                 SetVector3(effect, "FountainGravityAcceleration",
                     effectTransform.InverseTransformDirection(Vector3.down * 9.81f));
@@ -684,6 +669,51 @@ namespace AutomaticTextureReplacer
 
             foreach (Entity entity in m_EntitiesToRemove)
                 m_FountainEffects.Remove(entity);
+        }
+
+        private void UpdateRefractionLod(FountainJetInstance jet, FountainJetConfiguration configuration,
+            float cameraDistance)
+        {
+            float distanceFactor;
+            if (cameraDistance <= RefractionFullStrengthDistance)
+            {
+                distanceFactor = 1f;
+            }
+            else if (cameraDistance >= RefractionFadeOutDistance)
+            {
+                distanceFactor = 0f;
+            }
+            else
+            {
+                float t = Mathf.InverseLerp(RefractionFullStrengthDistance, RefractionFadeOutDistance,
+                    cameraDistance);
+                distanceFactor = 1f - Mathf.SmoothStep(0f, 1f, t);
+            }
+
+            Vector2 refractionScale = Vector2.one * (configuration.DropletRefractionStrength * distanceFactor);
+            VisualEffect effect = jet.Effect;
+            if (effect.HasVector2("FountainDropletRefractionScale") &&
+                (!jet.HasRefractionScale || Mathf.Abs(jet.RefractionScale.x - refractionScale.x) > 0.001f ||
+                 Mathf.Abs(jet.RefractionScale.y - refractionScale.y) > 0.001f))
+            {
+                effect.SetVector2("FountainDropletRefractionScale", refractionScale);
+                jet.RefractionScale = refractionScale;
+                jet.HasRefractionScale = true;
+            }
+
+            // At the far LOD the zero scale turns off refraction. Skip map
+            // rebinding there and restore the selected atlas when back in range.
+            if (distanceFactor <= 0f || !effect.HasTexture("FountainDropletRefractionMap"))
+                return;
+
+            Texture2D desiredMap = configuration.DropletRefractionAlphaMask
+                ? m_DropletRefractionAlphaMap
+                : m_DropletRefractionFullMap;
+            if (desiredMap != null && jet.RefractionMap != desiredMap)
+            {
+                effect.SetTexture("FountainDropletRefractionMap", desiredMap);
+                jet.RefractionMap = desiredMap;
+            }
         }
 
         private void UpdateFountainWindInput(VisualEffect effect, quaternion worldRotation,

@@ -2244,10 +2244,12 @@ public static class FountainVfxBundleBuilder
         // value by clip-space distance makes normal slider values truncate to 0.
         SetBooleanField(output, "scaleByDistance", false);
         SetBooleanField(output, "useSoftParticle", false);
+        SetBooleanField(output, "useAlphaClipping", false);
         SetBooleanField(output, "frustumCulling", true);
         output.GetType().GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)
             ?.Invoke(output, new object[] { false });
 
+        RemoveGraphParameter(graph, "FountainDropletRefractionClipThreshold");
         EnsureVector2Parameter(graph, "FountainDropletRefractionScale", new Vector2(0.8f, 0.8f));
 
         object mapSlot = FindInputSlot(output, "distortionBlurMap");
