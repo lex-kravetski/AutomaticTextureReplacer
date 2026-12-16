@@ -546,7 +546,7 @@ public static class FountainVfxBundleBuilder
             new Vector3(1.7f, 0f, 0f), new Vector3(2.7f, 0f, 0f));
         RemoveContextBlockByLabel(initialize, "fountain-particle-size-multiplier");
         RemoveGraphParameter(graph, "FountainParticleSize");
-        ConfigureRandomMaximumAttribute(graph, initialize, "fountain-droplet-maximum-size", "size",
+        ConfigureRandomSizeRange(graph, initialize, "fountain-droplet-maximum-size", "size",
             1.7f, 2.7f, "FountainDropletSize");
         EnsureRandomAttribute(initialize, blockBaseType, addChild, "scale", 2,
             new Vector3(0.8f, 0.72f, 1f), new Vector3(1.35f, 1.5f, 1f));
@@ -771,28 +771,32 @@ public static class FountainVfxBundleBuilder
         RemoveGraphChild(context, block);
     }
 
-    private static void ConfigureRandomMaximumAttribute(object graph, object context, string label,
-        string attribute, float minimum, float originalMaximum, string multiplierParameter)
+    private static void ConfigureRandomSizeRange(object graph, object context, string label,
+        string attribute, float minimum, float maximum, string multiplierParameter)
     {
         EnsureFloatParameter(graph, multiplierParameter, 1f);
-        object multiplier = EnsureOperator(graph, "UnityEditor.VFX.Operator.Multiply", label + "-range");
-        object addMinimum = EnsureOperator(graph, "UnityEditor.VFX.Operator.Add", label + "-minimum");
-        ConfigureScalarOperator(multiplier);
-        ConfigureScalarOperator(addMinimum);
-        LinkParameterToSlot(graph, multiplierParameter, FindInputSlot(multiplier, "a"));
-        SetOperatorInputValue(multiplier, "b", originalMaximum - minimum);
-        LinkOperatorOutput(multiplier, addMinimum, FindInputSlot(addMinimum, "a"));
-        SetOperatorInputValue(addMinimum, "b", minimum);
+        RemoveGraphChildrenByPrefix(graph, label + "-minimum");
+        object minimumMultiplier = EnsureOperator(graph, "UnityEditor.VFX.Operator.Multiply", label + "-lower-range");
+        object maximumMultiplier = EnsureOperator(graph, "UnityEditor.VFX.Operator.Multiply", label + "-upper-range");
+        ConfigureScalarOperator(minimumMultiplier);
+        ConfigureScalarOperator(maximumMultiplier);
+        LinkParameterToSlot(graph, multiplierParameter, FindInputSlot(minimumMultiplier, "a"));
+        LinkParameterToSlot(graph, multiplierParameter, FindInputSlot(maximumMultiplier, "a"));
+        SetOperatorInputValue(minimumMultiplier, "b", minimum);
+        SetOperatorInputValue(maximumMultiplier, "b", maximum);
 
         object randomAttribute = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().FirstOrDefault(child =>
             child.GetType().FullName == "UnityEditor.VFX.Block.SetAttribute" &&
             string.Equals(FindField(child.GetType(), "attribute")?.GetValue(child) as string, attribute, StringComparison.Ordinal));
+        object minimumSlot = FindInputSlot(randomAttribute, "A");
         object maximumSlot = FindInputSlot(randomAttribute, "B");
-        if (maximumSlot == null || GetSlotValueType(maximumSlot) != typeof(float))
-            throw new InvalidOperationException("The random " + attribute + " block has no scalar maximum input.");
-        LinkOperatorOutput(addMinimum, randomAttribute, maximumSlot);
-        EditorUtility.SetDirty((UnityEngine.Object)multiplier);
-        EditorUtility.SetDirty((UnityEngine.Object)addMinimum);
+        if (minimumSlot == null || maximumSlot == null ||
+            GetSlotValueType(minimumSlot) != typeof(float) || GetSlotValueType(maximumSlot) != typeof(float))
+            throw new InvalidOperationException("The random " + attribute + " block has no scalar size range inputs.");
+        LinkOperatorOutput(minimumMultiplier, randomAttribute, minimumSlot);
+        LinkOperatorOutput(maximumMultiplier, randomAttribute, maximumSlot);
+        EditorUtility.SetDirty((UnityEngine.Object)minimumMultiplier);
+        EditorUtility.SetDirty((UnityEngine.Object)maximumMultiplier);
     }
 
     private static void SetVectorSlotComponents(object slot, Vector3 value)
@@ -2019,7 +2023,7 @@ public static class FountainVfxBundleBuilder
         EnsureRandomAttribute(init, blockBaseType,
             init.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance),
             "size", 2, new Vector3(0.38f, 0f, 0f), new Vector3(0.68f, 0f, 0f));
-        ConfigureRandomMaximumAttribute(graph, init, "fountain-foam-maximum-size", "size",
+        ConfigureRandomSizeRange(graph, init, "fountain-foam-maximum-size", "size",
             0.38f, 0.68f, "FountainDropletSize");
         if (!string.IsNullOrEmpty(sizeMultiplierParameter))
         {

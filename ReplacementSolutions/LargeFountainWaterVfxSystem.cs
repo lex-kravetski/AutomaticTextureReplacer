@@ -45,7 +45,7 @@ namespace AutomaticTextureReplacer
         private const float DensityReferenceCutoffY = 0.8f;
         private const float DensityMaxParticleRate = 250000f;
         private const float DetailSizeStep = 1.5f;
-        private const float DetailVolumeStep = DetailSizeStep * DetailSizeStep * DetailSizeStep;
+        private const float DetailParticleRateStep = 2.3f;
         private const float DetailLodStartDistance = 300f;
         private const int DetailLodMinimumLevel = 5;
         private static readonly double s_ReferenceDensityMetric = CalculateDensityMetric(
@@ -499,7 +499,7 @@ namespace AutomaticTextureReplacer
                 (coneRotationUnity * Vector3.up);
             level20ParticleRate = CalculateParticleRate(configuration, worldJetDirection,
                 configuration.ParticleSize);
-            lodRateMultiplier = (float)Math.Pow(DetailVolumeStep, -detailOffset);
+            lodRateMultiplier = (float)Math.Pow(DetailParticleRateStep, -detailOffset);
             float particleRate = level20ParticleRate * lodRateMultiplier;
             SetFloat(effect, "FountainParticleRate", particleRate);
             UnityEngine.Transform effectTransform = effect.transform;
@@ -512,7 +512,7 @@ namespace AutomaticTextureReplacer
             SetFloat(effect, "FountainSplashFoamSizeMultiplier", configuration.SplashSizeMultiplier);
             if (effect.HasUInt("FountainDropletCount"))
             {
-                double countScale = Math.Pow(DetailVolumeStep, -detailOffset);
+                double countScale = Math.Pow(DetailParticleRateStep, -detailOffset);
                 double scaledCount = Math.Round(configuration.DropletCount * countScale,
                     MidpointRounding.AwayFromZero);
                 uint dropletCount = (uint)Math.Max(0d, Math.Min(uint.MaxValue, scaledCount));
@@ -709,7 +709,9 @@ namespace AutomaticTextureReplacer
                         ", alive before switch: " + aliveParticleCount +
                         ", size parameter: " + actualSizeParameter.ToString("F3", CultureInfo.InvariantCulture) +
                         " (expected " + dropletSizeParameter.ToString("F3", CultureInfo.InvariantCulture) + ")" +
-                        ", expected max droplet size: " + (2.7f * actualSizeParameter).ToString("F3", CultureInfo.InvariantCulture) +
+                        ", expected droplet size attribute range: [" +
+                        (0.1f * 1.7f * actualSizeParameter).ToString("F3", CultureInfo.InvariantCulture) + ", " +
+                        (0.1f * 2.7f * actualSizeParameter).ToString("F3", CultureInfo.InvariantCulture) + "]" +
                         ", level-20 rate: " + level20ParticleRate.ToString("F2", CultureInfo.InvariantCulture) + " /s" +
                         ", LOD rate multiplier: " + lodRateMultiplier.ToString("G6", CultureInfo.InvariantCulture) +
                         ", applied rate: " + particleRate.ToString("F4", CultureInfo.InvariantCulture) + " /s");
