@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Colossal.IO.AssetDatabase;
@@ -31,7 +32,6 @@ namespace AutomaticTextureReplacer
         private const string GraphAssetName = "assets/effects/fountainwaterjet.vfx";
         private const string DropletRefractionAlphaMapAssetName = "assets/effects/waterdropletrefraction.png";
         private const string DropletRefractionFullMapAssetName = "assets/effects/waterdropletrefractionfull.png";
-        private const float LodDistance = 300f;
         private const float RefractionFullStrengthDistance = 20f;
         private const float RefractionFadeOutDistance = 120f;
         private const int FountainDiscoveryIntervalFrames = 120;
@@ -43,7 +43,11 @@ namespace AutomaticTextureReplacer
         private const float DensityReferenceSize = 1f;
         private const float DensityReferenceSourceY = 0.65f;
         private const float DensityReferenceCutoffY = 0.8f;
-        private const float DensityMaxParticleRate = 100000f;
+        private const float DensityMaxParticleRate = 250000f;
+        private const float DetailSizeStep = 1.5f;
+        private const float DetailVolumeStep = DetailSizeStep * DetailSizeStep * DetailSizeStep;
+        private const float DetailLodStartDistance = 300f;
+        private const int DetailLodMinimumLevel = 5;
         private static readonly double s_ReferenceDensityMetric = CalculateDensityMetric(
             DensityReferenceSpeed, 0f, DensityReferenceConeAngle, DensityReferenceSize,
             DensityReferenceSourceY, DensityReferenceCutoffY, Vector3.up);
@@ -81,6 +85,7 @@ namespace AutomaticTextureReplacer
             public Texture2D RefractionMap;
             public Vector2 RefractionScale;
             public bool HasRefractionScale;
+            public int? LastDetailLevel;
         }
 
         private sealed class PreparedPropCollision : IDisposable
@@ -465,13 +470,20 @@ namespace AutomaticTextureReplacer
             m_FountainEffects.Add(prop, jet);
         }
 
-        private static void ApplyJetConfiguration(VisualEffect effect, FountainJetConfiguration configuration,
-            Game.Objects.Transform fountainTransform)
+        private static float ApplyJetConfiguration(VisualEffect effect, FountainJetConfiguration configuration,
+            Game.Objects.Transform fountainTransform, int detailLevel,
+            out float level20ParticleRate, out float lodRateMultiplier, out float dropletSizeParameter)
         {
+            // Level 20 matches the dialog's original values; each lower level
+            // scales maximum particle size by 1.5 and density adjusts spawn rate.
+            int detailOffset = 20 - detailLevel;
+            float detailSizeMultiplier = Mathf.Pow(DetailSizeStep, detailOffset);
+            float particleSize = configuration.ParticleSize * detailSizeMultiplier;
+            dropletSizeParameter = particleSize;
             SetFloat(effect, "FountainJetSpeed", configuration.InitialSpeed);
             SetFloat(effect, "FountainJetConeWidth", configuration.JetConeWidth * Mathf.Deg2Rad);
             SetFloat(effect, "FountainJetConeMinAngle", configuration.JetConeMinAngle * Mathf.Deg2Rad);
-            SetFloat(effect, "FountainDropletSize", configuration.ParticleSize);
+            SetFloat(effect, "FountainDropletSize", particleSize);
             // VFX Graph angle attributes are degrees, so angularVelocityZ is degrees per second.
             SetFloat(effect, "FountainDropletMaxAngularSpeed", configuration.MaxAngularSpeed);
             SetVector3(effect, "FountainJetSourcePosition", new Vector3(
@@ -485,7 +497,11 @@ namespace AutomaticTextureReplacer
             SetVector3(effect, "FountainJetBasisZ", coneRotationUnity * Vector3.forward);
             Vector3 worldJetDirection = ToUnityQuaternion(fountainTransform.m_Rotation) *
                 (coneRotationUnity * Vector3.up);
-            SetFloat(effect, "FountainParticleRate", CalculateParticleRate(configuration, worldJetDirection));
+            level20ParticleRate = CalculateParticleRate(configuration, worldJetDirection,
+                configuration.ParticleSize);
+            lodRateMultiplier = (float)Math.Pow(DetailVolumeStep, -detailOffset);
+            float particleRate = level20ParticleRate * lodRateMultiplier;
+            SetFloat(effect, "FountainParticleRate", particleRate);
             UnityEngine.Transform effectTransform = effect.transform;
             SetFloat(effect, "FountainDropletOpacity", configuration.DropletOpacity);
             SetFloat(effect, "FountainFoamOpacity", configuration.FoamOpacity);
@@ -495,23 +511,48 @@ namespace AutomaticTextureReplacer
             SetFloat(effect, "FountainSplashSizeMultiplier", configuration.SplashSizeMultiplier);
             SetFloat(effect, "FountainSplashFoamSizeMultiplier", configuration.SplashSizeMultiplier);
             if (effect.HasUInt("FountainDropletCount"))
-                effect.SetUInt("FountainDropletCount", (uint)configuration.DropletCount);
+            {
+                double countScale = Math.Pow(DetailVolumeStep, -detailOffset);
+                double scaledCount = Math.Round(configuration.DropletCount * countScale,
+                    MidpointRounding.AwayFromZero);
+                uint dropletCount = (uint)Math.Max(0d, Math.Min(uint.MaxValue, scaledCount));
+                effect.SetUInt("FountainDropletCount", dropletCount);
+            }
+            return particleRate;
         }
 
-        private static float CalculateParticleRate(FountainJetConfiguration configuration, Vector3 worldJetDirection)
+        private static float CalculateParticleRate(FountainJetConfiguration configuration,
+            Vector3 worldJetDirection, float particleSize)
         {
             if (configuration.Density <= 0f || s_ReferenceDensityMetric <= 0d)
                 return 0f;
 
             double metric = CalculateDensityMetric(configuration.InitialSpeed, configuration.JetConeMinAngle,
                 configuration.JetConeWidth,
-                configuration.ParticleSize, configuration.PositionY, DensityReferenceCutoffY,
+                particleSize, configuration.PositionY, DensityReferenceCutoffY,
                 worldJetDirection);
             if (metric <= 0d || double.IsNaN(metric) || double.IsInfinity(metric))
                 return 0f;
 
             double rate = DensityReferenceRate * configuration.Density * metric / s_ReferenceDensityMetric;
             return (float)Math.Min(DensityMaxParticleRate, Math.Max(0d, rate));
+        }
+
+        private static int CalculateDetailLevel(int distanceSlider, float cameraDistance)
+        {
+            int distanceDetail;
+            if (cameraDistance <= DetailLodStartDistance)
+            {
+                distanceDetail = 20;
+            }
+            else
+            {
+                double distanceCurve = 98.4678d / Math.Pow(cameraDistance, 0.0670889d) - 47.2799d;
+                distanceDetail = (int)Math.Round(distanceCurve, MidpointRounding.AwayFromZero);
+                distanceDetail = Mathf.Clamp(distanceDetail, DetailLodMinimumLevel, 20);
+            }
+
+            return distanceDetail - 3 + Mathf.Clamp(distanceSlider, 1, 3);
         }
 
         private static double CalculateDensityMetric(float speed, float coneMinAngleDegrees,
@@ -523,10 +564,17 @@ namespace AutomaticTextureReplacer
             const double minimumDistance = 1e-4d;
             const double minimumFlightTime = 1e-3d;
             const double meanSpeedRatio = (0.5714285714285714d + 1d) * 0.5d;
-            const double meanParticleDiameter = 2.2d;
+            const double minimumParticleSize = 1.7d;
+            const double particleSizeRangeAtReference = 1d;
+            const double referenceMeanParticleDiameter = 2.2d;
 
-            double particleDiameter = meanParticleDiameter * Math.Max(0.1d, particleSize);
-            double particleRadius = particleDiameter * 0.5d;
+            // The VFX graph keeps the minimum droplet size at 1.7 and scales
+            // only the 1.0-wide range up to its random maximum. Keep the plume
+            // geometry at its level-20 size so LOD growth cannot inflate the
+            // estimated plume volume and cancel the particle-volume reduction.
+            double particleDiameter = minimumParticleSize +
+                particleSizeRangeAtReference * Math.Max(0.1d, particleSize) * 0.5d;
+            double particleRadius = referenceMeanParticleDiameter * 0.5d;
             double minAngle = Math.Max(0d, Math.Min(90d, coneMinAngleDegrees)) * pi / 180d;
             double coneWidth = Math.Max(0d, Math.Min(90d, coneWidthDegrees)) * pi / 180d;
             double maxAngle = Math.Min(pi, minAngle + coneWidth);
@@ -544,7 +592,7 @@ namespace AutomaticTextureReplacer
             double horizontalOffset = Math.Max(0d, speed) * Math.Sin(apexTilt) * apexTime;
             double verticalOffset = verticalSpeed * verticalSpeed / (2d * gravity);
             double coneLength = Math.Sqrt(horizontalOffset * horizontalOffset + verticalOffset * verticalOffset);
-            coneLength = Math.Max(coneLength, particleDiameter);
+            coneLength = Math.Max(coneLength, referenceMeanParticleDiameter);
 
             // Expand both edges by a particle radius so a zero-width jet still
             // has a finite volume. The solid-angle difference removes the
@@ -608,7 +656,6 @@ namespace AutomaticTextureReplacer
         {
             Camera mainCamera = Camera.main;
             Vector3 cameraPosition = mainCamera == null ? Vector3.zero : mainCamera.transform.position;
-            bool canCullByDistance = mainCamera != null;
             WindVolumeComponent windVolume = null;
             if (mainCamera != null)
             {
@@ -641,30 +688,47 @@ namespace AutomaticTextureReplacer
                 FountainJetConfiguration configuration = GetConfiguration(jet.ProfileId);
                 UnityEngine.Transform effectTransform = effect.transform;
                 Vector3 fountainPosition = fountainTransform.m_Position;
-
-                effectTransform.SetPositionAndRotation(fountainPosition, ToUnityQuaternion(fountainTransform.m_Rotation));
-                effectTransform.localScale = Vector3.one;
-                ApplyJetConfiguration(effect, configuration, fountainTransform);
-                float cameraDistance = canCullByDistance
+                float cameraDistance = mainCamera != null
                     ? Vector3.Distance(cameraPosition, fountainPosition)
                     : 0f;
+                int detailLevel = CalculateDetailLevel(configuration.DetailDistanceSlider, cameraDistance);
+                int? previousDetailLevel = jet.LastDetailLevel;
+                bool detailChanged = previousDetailLevel.HasValue && previousDetailLevel.Value != detailLevel;
+                int aliveParticleCount = detailChanged ? effect.aliveParticleCount : 0;
+                effectTransform.SetPositionAndRotation(fountainPosition, ToUnityQuaternion(fountainTransform.m_Rotation));
+                effectTransform.localScale = Vector3.one;
+                float particleRate = ApplyJetConfiguration(effect, configuration, fountainTransform, detailLevel,
+                    out float level20ParticleRate, out float lodRateMultiplier, out float dropletSizeParameter);
+                if (detailChanged)
+                {
+                    float actualSizeParameter = effect.HasFloat("FountainDropletSize")
+                        ? effect.GetFloat("FountainDropletSize")
+                        : float.NaN;
+                    Mod.Log.Info("Fountain detail LOD: " + cameraDistance.ToString("F0", CultureInfo.InvariantCulture) +
+                        " meters : " + previousDetailLevel.Value + " -> " + detailLevel +
+                        ", alive before switch: " + aliveParticleCount +
+                        ", size parameter: " + actualSizeParameter.ToString("F3", CultureInfo.InvariantCulture) +
+                        " (expected " + dropletSizeParameter.ToString("F3", CultureInfo.InvariantCulture) + ")" +
+                        ", expected max droplet size: " + (2.7f * actualSizeParameter).ToString("F3", CultureInfo.InvariantCulture) +
+                        ", level-20 rate: " + level20ParticleRate.ToString("F2", CultureInfo.InvariantCulture) + " /s" +
+                        ", LOD rate multiplier: " + lodRateMultiplier.ToString("G6", CultureInfo.InvariantCulture) +
+                        ", applied rate: " + particleRate.ToString("F4", CultureInfo.InvariantCulture) + " /s");
+                }
+                jet.LastDetailLevel = detailLevel;
                 UpdateRefractionLod(jet, configuration, cameraDistance);
 
                 SetVector3(effect, "FountainGravityAcceleration",
                     effectTransform.InverseTransformDirection(Vector3.down * 9.81f));
                 UpdateFountainWindInput(effect, fountainTransform.m_Rotation, worldWindAcceleration);
 
-                bool withinLod = !canCullByDistance ||
-                    Vector3.Distance(cameraPosition, fountainPosition) <= LodDistance;
-                if (effect.gameObject.activeSelf != withinLod)
-                    effect.gameObject.SetActive(withinLod);
+                if (!effect.gameObject.activeSelf)
+                    effect.gameObject.SetActive(true);
 
                 // A zero play rate scales the VFX delta time, but explicitly pause
                 // the component as well so GPU event systems and their age-based
                 // splash alpha curves cannot advance while the simulation is paused.
                 effect.pause = simulationPaused;
-                if (withinLod)
-                    effect.playRate = gamePlayRate;
+                effect.playRate = gamePlayRate;
             }
 
             foreach (Entity entity in m_EntitiesToRemove)
