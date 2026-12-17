@@ -1463,33 +1463,6 @@ public static class FountainVfxBundleBuilder
         return valueSlot;
     }
 
-    private static object EnsureSourceAttributeBlock(object context, Type blockBaseType, string label, string attribute)
-    {
-        const string blockTypeName = "UnityEditor.VFX.Block.SetAttribute";
-        Type blockType = blockBaseType.Assembly.GetType(blockTypeName);
-        object block = (GetChildren(context) ?? Enumerable.Empty<object>()).Cast<object>().FirstOrDefault(child =>
-            child.GetType().FullName == blockTypeName &&
-            string.Equals(FindField(child.GetType(), "attribute")?.GetValue(child) as string, attribute, StringComparison.Ordinal));
-        if (block == null)
-        {
-            block = ScriptableObject.CreateInstance(blockType);
-            context.GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance)
-                .Invoke(context, new object[] { block, -1, true });
-        }
-
-        ((UnityEngine.Object)block).name = label;
-        FindField(blockType, "attribute").SetValue(block, attribute);
-        FindField(blockType, "Composition").SetValue(block,
-            Enum.Parse(FindField(blockType, "Composition").FieldType, "Overwrite"));
-        FindField(blockType, "Source").SetValue(block,
-            Enum.Parse(FindField(blockType, "Source").FieldType, "Source"));
-        FindField(blockType, "Random").SetValue(block,
-            Enum.Parse(FindField(blockType, "Random").FieldType, "Off"));
-        blockType.GetMethod("ResyncSlots", BindingFlags.Public | BindingFlags.Instance)?.Invoke(block, new object[] { false });
-        EditorUtility.SetDirty((UnityEngine.Object)block);
-        return block;
-    }
-
     private static void EnsureAttributeVectorOffset(object graph, object context, Type blockBaseType,
         string label, string attribute, string parameterName, Vector3 defaultValue)
     {
@@ -1726,14 +1699,17 @@ public static class FountainVfxBundleBuilder
             null, "FountainSplashConeWidth");
         ConfigureImpactSplashVelocity(graph, spray[0], "fountain-spray",
             "FountainSplashMomentumRetention");
-        // GPU death events carry the dying droplet's size. Inherit that exact
-        // value so the exposed multiplier is the only splash-to-droplet ratio.
-        EnsureSourceAttributeBlock(spray[0], blockBaseType, "fountain-splash-size-from-source", "size");
+        // Splash size uses the level-20 droplet size from settings. It is
+        // deliberately independent of the current camera-driven particle LOD.
+        MethodInfo addSprayBlock = spray[0].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
+        EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "size", 2,
+            new Vector3(0.17f, 0f, 0f), new Vector3(0.27f, 0f, 0f));
+        ConfigureRandomSizeRange(graph, spray[0], "fountain-splash-base-size", "size",
+            0.17f, 0.27f, "FountainSplashBaseDropletSize");
         object splashSize = EnsureAttributeMultiplierBlock(spray[0], blockBaseType,
             "fountain-splash-size-multiplier", "size", typeof(float), 1f);
         EnsureFloatParameter(graph, "FountainSplashSizeMultiplier", 0.4f);
         LinkParameterToSlot(graph, "FountainSplashSizeMultiplier", splashSize);
-        MethodInfo addSprayBlock = spray[0].GetType().GetMethod("AddChild", BindingFlags.Public | BindingFlags.Instance);
         EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "texIndex", 2,
             Vector3.zero, new Vector3(19f, 0f, 0f));
         EnsureRandomAttribute(spray[0], blockBaseType, addSprayBlock, "lifetime", 2,
@@ -1980,8 +1956,15 @@ public static class FountainVfxBundleBuilder
         }
         else
         {
-            AddCurveAttribute(update, blockBaseType, "alpha", "Multiply", new AnimationCurve(
+            AddCurveAttribute(update, blockBaseType, "alpha", "Overwrite", new AnimationCurve(
                 new Keyframe(0f, 1f), new Keyframe(0.7f, 0.8f), new Keyframe(1f, 0f)));
+            if (kind == "spray")
+            {
+                object opacity = EnsureAttributeMultiplierBlock(update, blockBaseType,
+                    "fountain-splash-opacity-multiplier", "alpha", typeof(float), 1f);
+                EnsureFloatParameter(graph, "FountainSplashOpacity", 0.68f);
+                LinkParameterToSlot(graph, "FountainSplashOpacity", opacity);
+            }
         }
         AddFixedHorizontalOrientation(output, blockBaseType);
         FieldInfo sortField = FindField(output.GetType(), "sort");

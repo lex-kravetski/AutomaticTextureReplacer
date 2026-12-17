@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using Colossal.IO.AssetDatabase;
@@ -85,7 +84,6 @@ namespace AutomaticTextureReplacer
             public Texture2D RefractionMap;
             public Vector2 RefractionScale;
             public bool HasRefractionScale;
-            public int? LastDetailLevel;
         }
 
         private sealed class PreparedPropCollision : IDisposable
@@ -470,20 +468,19 @@ namespace AutomaticTextureReplacer
             m_FountainEffects.Add(prop, jet);
         }
 
-        private static float ApplyJetConfiguration(VisualEffect effect, FountainJetConfiguration configuration,
-            Game.Objects.Transform fountainTransform, int detailLevel,
-            out float level20ParticleRate, out float lodRateMultiplier, out float dropletSizeParameter)
+        private static void ApplyJetConfiguration(VisualEffect effect, FountainJetConfiguration configuration,
+            Game.Objects.Transform fountainTransform, int detailLevel)
         {
             // Level 20 matches the dialog's original values; each lower level
             // scales maximum particle size by 1.5 and density adjusts spawn rate.
             int detailOffset = 20 - detailLevel;
             float detailSizeMultiplier = Mathf.Pow(DetailSizeStep, detailOffset);
             float particleSize = configuration.ParticleSize * detailSizeMultiplier;
-            dropletSizeParameter = particleSize;
             SetFloat(effect, "FountainJetSpeed", configuration.InitialSpeed);
             SetFloat(effect, "FountainJetConeWidth", configuration.JetConeWidth * Mathf.Deg2Rad);
             SetFloat(effect, "FountainJetConeMinAngle", configuration.JetConeMinAngle * Mathf.Deg2Rad);
             SetFloat(effect, "FountainDropletSize", particleSize);
+            SetFloat(effect, "FountainSplashBaseDropletSize", configuration.ParticleSize);
             // VFX Graph angle attributes are degrees, so angularVelocityZ is degrees per second.
             SetFloat(effect, "FountainDropletMaxAngularSpeed", configuration.MaxAngularSpeed);
             SetVector3(effect, "FountainJetSourcePosition", new Vector3(
@@ -497,9 +494,9 @@ namespace AutomaticTextureReplacer
             SetVector3(effect, "FountainJetBasisZ", coneRotationUnity * Vector3.forward);
             Vector3 worldJetDirection = ToUnityQuaternion(fountainTransform.m_Rotation) *
                 (coneRotationUnity * Vector3.up);
-            level20ParticleRate = CalculateParticleRate(configuration, worldJetDirection,
+            float level20ParticleRate = CalculateParticleRate(configuration, worldJetDirection,
                 configuration.ParticleSize);
-            lodRateMultiplier = (float)Math.Pow(DetailParticleRateStep, -detailOffset);
+            float lodRateMultiplier = (float)Math.Pow(DetailParticleRateStep, -detailOffset);
             float particleRate = level20ParticleRate * lodRateMultiplier;
             SetFloat(effect, "FountainParticleRate", particleRate);
             UnityEngine.Transform effectTransform = effect.transform;
@@ -518,7 +515,6 @@ namespace AutomaticTextureReplacer
                 uint dropletCount = (uint)Math.Max(0d, Math.Min(uint.MaxValue, scaledCount));
                 effect.SetUInt("FountainDropletCount", dropletCount);
             }
-            return particleRate;
         }
 
         private static float CalculateParticleRate(FountainJetConfiguration configuration,
@@ -692,31 +688,9 @@ namespace AutomaticTextureReplacer
                     ? Vector3.Distance(cameraPosition, fountainPosition)
                     : 0f;
                 int detailLevel = CalculateDetailLevel(configuration.DetailDistanceSlider, cameraDistance);
-                int? previousDetailLevel = jet.LastDetailLevel;
-                bool detailChanged = previousDetailLevel.HasValue && previousDetailLevel.Value != detailLevel;
-                int aliveParticleCount = detailChanged ? effect.aliveParticleCount : 0;
                 effectTransform.SetPositionAndRotation(fountainPosition, ToUnityQuaternion(fountainTransform.m_Rotation));
                 effectTransform.localScale = Vector3.one;
-                float particleRate = ApplyJetConfiguration(effect, configuration, fountainTransform, detailLevel,
-                    out float level20ParticleRate, out float lodRateMultiplier, out float dropletSizeParameter);
-                if (detailChanged)
-                {
-                    float actualSizeParameter = effect.HasFloat("FountainDropletSize")
-                        ? effect.GetFloat("FountainDropletSize")
-                        : float.NaN;
-                    Mod.Log.Info("Fountain detail LOD: " + cameraDistance.ToString("F0", CultureInfo.InvariantCulture) +
-                        " meters : " + previousDetailLevel.Value + " -> " + detailLevel +
-                        ", alive before switch: " + aliveParticleCount +
-                        ", size parameter: " + actualSizeParameter.ToString("F3", CultureInfo.InvariantCulture) +
-                        " (expected " + dropletSizeParameter.ToString("F3", CultureInfo.InvariantCulture) + ")" +
-                        ", expected droplet size attribute range: [" +
-                        (0.1f * 1.7f * actualSizeParameter).ToString("F3", CultureInfo.InvariantCulture) + ", " +
-                        (0.1f * 2.7f * actualSizeParameter).ToString("F3", CultureInfo.InvariantCulture) + "]" +
-                        ", level-20 rate: " + level20ParticleRate.ToString("F2", CultureInfo.InvariantCulture) + " /s" +
-                        ", LOD rate multiplier: " + lodRateMultiplier.ToString("G6", CultureInfo.InvariantCulture) +
-                        ", applied rate: " + particleRate.ToString("F4", CultureInfo.InvariantCulture) + " /s");
-                }
-                jet.LastDetailLevel = detailLevel;
+                ApplyJetConfiguration(effect, configuration, fountainTransform, detailLevel);
                 UpdateRefractionLod(jet, configuration, cameraDistance);
 
                 SetVector3(effect, "FountainGravityAcceleration",

@@ -7,27 +7,27 @@ namespace AutomaticTextureReplacer
     public sealed class FountainJetConfiguration
     {
         public float PositionX;
-        public float PositionY = 0.65f;
+        public float PositionY = 0.5f;
         public float PositionZ;
         public float RotationX;
         public float RotationY;
         public float RotationZ;
-        public float InitialSpeed = 17.15f;
-        public float JetConeWidth = 2f;
+        public float InitialSpeed = 13f;
+        public float JetConeWidth = 3f;
         public int DetailDistanceSlider = 3;
-        public float ParticleSize = 1f;
-        public float MaxAngularSpeed = 360f;
-        public float Density = 1f;
-        public float DropletOpacity = 0.7f;
+        public float ParticleSize = 0.9f;
+        public float MaxAngularSpeed = 720f;
+        public float Density = 1.2f;
+        public float DropletOpacity = 0.5f;
         public bool DropletRefractionAlphaMask;
-        public float DropletRefractionStrength = 5f;
-        public float SplashOpacity = 0.68f;
-        public float FoamOpacity = 0.1f;
-        public int DropletCount = 12;
+        public float DropletRefractionStrength = 3f;
+        public float SplashOpacity = 0.4f;
+        public float FoamOpacity = 0.05f;
+        public int DropletCount = 5;
         public float MomentumRetentionCoefficient = 0.2f;
         public float JetConeMinAngle;
-        public float SplashConeWidth = 45f;
-        public float SplashSizeMultiplier = 0.4f;
+        public float SplashConeWidth = 70f;
+        public float SplashSizeMultiplier = 0.5f;
 
         public static FountainJetConfiguration CreateDefault() => new FountainJetConfiguration();
         public FountainJetConfiguration Copy() => (FountainJetConfiguration)MemberwiseClone();
