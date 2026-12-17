@@ -477,6 +477,7 @@ namespace AutomaticTextureReplacer
             float detailSizeMultiplier = Mathf.Pow(DetailSizeStep, detailOffset);
             float particleSize = configuration.ParticleSize * detailSizeMultiplier;
             SetFloat(effect, "FountainJetSpeed", configuration.InitialSpeed);
+            SetFloat(effect, "FountainJetSpeedSpread", configuration.InitialSpeedSpread);
             SetFloat(effect, "FountainJetConeWidth", configuration.JetConeWidth * Mathf.Deg2Rad);
             SetFloat(effect, "FountainJetConeMinAngle", configuration.JetConeMinAngle * Mathf.Deg2Rad);
             SetFloat(effect, "FountainDropletSize", particleSize);

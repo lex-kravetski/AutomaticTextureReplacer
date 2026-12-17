@@ -905,6 +905,7 @@ const register = (moduleRegistry) => {
       vector("Source position", ["PositionX", "PositionY", "PositionZ"], [0, 0.65, 0], -10, 20),
       vector("Rotation", ["RotationX", "RotationY", "RotationZ"], [0, 0, 0], -180, 180),
       scalar("Initial speed", "InitialSpeed", 0, 50, 0.1),
+      scalar("Initial speed spread", "InitialSpeedSpread", 0, 1, 0.01),
       scalar("Jet cone min angle", "JetConeMinAngle", 0, 90, 0.1),
       scalar("Jet cone width", "JetConeWidth", 0, 90, 0.1),
       scalar("Distance detail", "DetailDistanceSlider", 1, 3, 1, 0, true),

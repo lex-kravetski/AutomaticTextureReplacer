@@ -13,7 +13,8 @@ namespace AutomaticTextureReplacer
         public float RotationY;
         public float RotationZ;
         public float InitialSpeed = 13f;
-        public float JetConeWidth = 3f;
+        public float InitialSpeedSpread = 0.3f;
+        public float JetConeWidth = 2.5f;
         public int DetailDistanceSlider = 3;
         public float ParticleSize = 0.9f;
         public float MaxAngularSpeed = 720f;
@@ -41,6 +42,7 @@ namespace AutomaticTextureReplacer
             RotationY = Mathf.Clamp(RotationY, -180f, 180f);
             RotationZ = Mathf.Clamp(RotationZ, -180f, 180f);
             InitialSpeed = Mathf.Clamp(InitialSpeed, 0f, 50f);
+            InitialSpeedSpread = Mathf.Clamp01(InitialSpeedSpread);
             JetConeWidth = Mathf.Clamp(JetConeWidth, 0f, 90f);
             DetailDistanceSlider = Mathf.Clamp(DetailDistanceSlider, 1, 3);
             ParticleSize = Mathf.Clamp(ParticleSize, 0.1f, 5f);

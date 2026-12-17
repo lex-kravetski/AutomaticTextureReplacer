@@ -534,6 +534,8 @@ public static class FountainVfxBundleBuilder
         if (resourceType == null || blockBaseType == null || graph == null)
             throw new InvalidOperationException("Could not access the VFX graph to add random droplet shape and size.");
 
+        EnsureExactFixedTimeStep(resource);
+
         object initialize = GetChildren(graph)?.Cast<object>().FirstOrDefault(child => child.GetType().Name == "VFXBasicInitialize");
         if (initialize == null)
             throw new InvalidOperationException("The fountain graph has no particle Initialize context.");
@@ -576,11 +578,10 @@ public static class FountainVfxBundleBuilder
         LinkParameterToSlot(graph, "FountainDropletOpacity", FindInputSlot(opacitySetter, "Alpha"));
         EnsureMainDropletOpacityComposition(graph);
         RemoveBlocksWithAttribute(initialize, "UnityEditor.VFX.Block.SetCustomAttribute", "fountainClearedImpactPlane");
-        // Keep the earlier per-particle speed spread (9.8 to 17.15 m/s) while
-        // exposing its maximum as the adjustable launch-speed value.
         ConfigurePerParticleConeVelocity(graph, initialize, "fountain-jet", 2f, 9.8f, 17.15f,
-            "FountainJetSpeed", "FountainJetConeWidth", 9.8f / 17.15f,
-            minimumConeParameter: "FountainJetConeMinAngle");
+            "FountainJetSpeed", "FountainJetConeWidth",
+            minimumConeParameter: "FountainJetConeMinAngle",
+            speedSpreadParameter: "FountainJetSpeedSpread");
         RemoveGraphParameter(graph, "FountainJetConeAngle");
         RemoveGraphParameter(graph, "FountainDropletConeMinAngle");
         EnsureFloatParameter(graph, "FountainParticleRate", 2880f);
@@ -2469,7 +2470,7 @@ public static class FountainVfxBundleBuilder
     private static void ConfigurePerParticleConeVelocity(object graph, object initialize, string labelPrefix,
         float coneAngleDegrees, float minimumSpeed, float maximumSpeed,
         string speedParameter = null, string coneParameter = null, float minimumSpeedRatio = 1f,
-        string minimumConeParameter = null)
+        string minimumConeParameter = null, string speedSpreadParameter = null)
     {
         object velocityBlock = (GetChildren(initialize) ?? Enumerable.Empty<object>()).Cast<object>()
             .FirstOrDefault(child => child.GetType().FullName == "UnityEditor.VFX.Block.SetAttribute" &&
@@ -2542,7 +2543,29 @@ public static class FountainVfxBundleBuilder
         if (!string.IsNullOrEmpty(speedParameter))
         {
             EnsureFloatParameter(graph, speedParameter, maximumSpeed);
-            if (minimumSpeedRatio < 1f)
+            if (!string.IsNullOrEmpty(speedSpreadParameter))
+            {
+                EnsureFloatParameter(graph, speedSpreadParameter, 0.42857143f);
+                object remainingSpeedRatio = GetOrCreateLabeledOperator(graph,
+                    "UnityEditor.VFX.Operator.Subtract", labelPrefix + "-remaining-speed-ratio");
+                ConfigureScalarOperator(remainingSpeedRatio);
+                SetOperatorInputValue(remainingSpeedRatio, "a", 1f);
+                LinkParameterToSlot(graph, speedSpreadParameter,
+                    FindInputSlot(remainingSpeedRatio, "b"));
+
+                object minimumSpeedNode = GetOrCreateLabeledOperator(graph,
+                    "UnityEditor.VFX.Operator.Multiply", labelPrefix + "-minimum-speed");
+                ConfigureScalarOperator(minimumSpeedNode);
+                LinkParameterToSlot(graph, speedParameter,
+                    FindInputSlot(minimumSpeedNode, "a"));
+                LinkOperatorOutput(remainingSpeedRatio, minimumSpeedNode,
+                    FindInputSlot(minimumSpeedNode, "b"));
+                LinkOperatorOutput(minimumSpeedNode, randomSpeed,
+                    FindInputSlot(randomSpeed, "min"));
+                EditorUtility.SetDirty((UnityEngine.Object)remainingSpeedRatio);
+                EditorUtility.SetDirty((UnityEngine.Object)minimumSpeedNode);
+            }
+            else if (minimumSpeedRatio < 1f)
             {
                 object minimumSpeedNode = GetOrCreateLabeledOperator(graph,
                     "UnityEditor.VFX.Operator.Multiply", labelPrefix + "-minimum-speed");
@@ -2602,6 +2625,21 @@ public static class FountainVfxBundleBuilder
             directionX, directionZ, basisX, basisY, basisZ, basisSumXY, basisSumXYZ,
             randomSpeed, velocity, velocityBlock })
             EditorUtility.SetDirty((UnityEngine.Object)node);
+    }
+
+    private static void EnsureExactFixedTimeStep(object resource)
+    {
+        var serializedResource = new SerializedObject((UnityEngine.Object)resource);
+        SerializedProperty updateMode = serializedResource.FindProperty("m_Infos.m_UpdateMode");
+        if (updateMode == null || !updateMode.propertyType.Equals(SerializedPropertyType.Enum) &&
+            !updateMode.propertyType.Equals(SerializedPropertyType.Integer))
+            throw new InvalidOperationException("The fountain VFX resource has no update mode setting.");
+
+        const int deltaTimeFlag = 1;
+        const int exactFixedTimeStepFlag = 4;
+        updateMode.intValue = (updateMode.intValue & ~deltaTimeFlag) | exactFixedTimeStepFlag;
+        serializedResource.ApplyModifiedPropertiesWithoutUndo();
+        EditorUtility.SetDirty((UnityEngine.Object)resource);
     }
 
     private static void ConfigureImpactSplashVelocity(object graph, object initialize, string labelPrefix,
